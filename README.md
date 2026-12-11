@@ -1,6 +1,6 @@
 # ⛳ Mini Golf
 
-Mini golf for phones, tablets and computers: **3 courses, 27 holes, real putting physics.
+Mini golf for phones, tablets and computers
 ## Courses
 
 | Course | Difficulty | What's on it |
