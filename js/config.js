@@ -3,6 +3,6 @@
 // Both are safe to publish. Never put a secret key (sb_secret_...) in this file.
 // Leave them as they are and the game still works solo; only rooms stay off.
 window.MG_CONFIG = {
-  url: "https://YOUR-PROJECT.supabase.co",
-  key: "YOUR_PUBLISHABLE_KEY"
+  url: "https://ioxhqecegyzyrpyikzsg.supabase.co",
+  key: "sb_publishable_THFLDVhk_ENNKjw2RfkPvA_nbGqFNAg"
 };
