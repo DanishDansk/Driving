@@ -1,5 +1,5 @@
 /* Red Canyon: desert mini golf. Red rock rails, drain pipes, a tilting plank, a mine conveyor. Medium to hard. */
-MG.addPack({ id: 'canyon', name: 'Red Canyon', theme: 'canyon', difficulty: 'Hard', kindLabel: 'mini golf', blurb: 'Drain pipes, a mine conveyor and a plank bridge', holes: [
+MG.addPack({ id: 'canyon', name: 'Red Canyon', short: 'Canyon', theme: 'canyon', difficulty: 'Hard', kindLabel: 'mini golf', blurb: 'Drain pipes, a mine conveyor and a plank bridge', holes: [
   { name: 'Dry Wash', par: 2, kind: 'mini', hint: 'One rock in the way and a gentle lean to the right.',
     lane: { pts: [[0, 560], [12, 300], [0, 40]], w: 112 }, tee: [0, 520], cup: [0, 88],
     rocks: [[22, 300, 13]],

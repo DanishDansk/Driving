@@ -13,13 +13,20 @@
  *   fence: [[x,y]...]          green: outer limit (default: a rounded box around everything)
  *   tee, cup: [x, y]
  *   terrain: [feature]         heights in cm, see FEATURES below
- *   zones: [{ type, shape }]   sand, water, bridge, belt, plank, tide, rough, collar, green, mud, rock
- *   walls: [{ shape, look }]   solid blocks inside the course (look: stone, hedge, wood, rock, island)
+ *   zones: [{ type, shape }]   sand, water, bridge, belt, plank, tide, rough, collar, green, mud, rock,
+ *                              gravel (rake: { dir } or { center }), snow, ice, obsidian, ash, moss,
+ *                              flow (running water channel, v: [vx, vy]), lava (costs a stroke like water),
+ *                              vent (circle; period, on, phase, push: a steam vent on the course clock),
+ *                              tide with look 'lava' (a lava surge; dry: what it leaves when it pulls back)
+ *                              gap (a drop: costs a stroke like water), land (kind: solid ground over a gap or water),
+ *                              gust (dir; period, on, phase, push, rise, fall, look wind or jet: pushes a rolling ball only),
+ *                              savanna, cloud, temple (update 4 surfaces)
+ *   walls: [{ shape, look }]   solid blocks inside the course (look: stone, hedge, wood, rock, snow, bamboo, basalt, shrine)
  *   logs: [{ a, b, r, look }]  round logs and pipes lying on the ground (capsules)
  *   posts: [[x, y, r]]         rubber bumper posts
  *   rocks: [[x, y, r]]         round rocks (deader bounce)
  *   movers: [...]              turnstile, gate, spinner, slider, blade (see physics.js)
- *   pipes: [{ a, b, dir }]     drain pipes: in at a, out at b heading dir (degrees)
+ *   pipes: [{ a, b, dir, r, look }]  drain pipes: in at a (catch radius r), out at b heading dir (degrees); look 'bamboo'
  *   decoys, groove, wander     optional Goofy settings (worked out automatically if missing)
  *   decor: { trees, seed, ... } scenery around the hole
  *
@@ -280,6 +287,18 @@ const MG = (() => { const R = typeof window !== 'undefined' ? window : typeof se
       return (f.grade / 100) * (m - r);
     },
     noise(f, x, y) { return f.amp * (fbm(x / f.scale + (f.seed || 0) * 7.1, y / f.scale - (f.seed || 0) * 3.3, 3) - 0.5); },
+    // jump ramp: from its foot `at` it rises along `dir` for `len` cm to height h, then drops back
+    // to the ground within `drop` cm. w = width; the ramp gets steeper towards its lip (curve).
+    kicker(f, x, y) {
+      const l = Math.hypot(f.dir[0], f.dir[1]) || 1, ux = f.dir[0] / l, uy = f.dir[1] / l;
+      const dx = x - f.at[0], dy = y - f.at[1], s = dx * ux + dy * uy, w = Math.abs(-dx * uy + dy * ux), half = f.w / 2;
+      if (w > half + 6 || s <= 0) return 0;
+      const drop = f.drop || 4, side = 1 - sm(half, half + 6, w);
+      let h = 0;
+      if (s <= f.len) h = f.h * Math.pow(s / f.len, f.curve || 1.4);
+      else if (s <= f.len + drop) h = f.h * (1 - sm(f.len, f.len + drop, s));
+      return h * side;
+    },
     // narrow ridge between two hollows
     spine(f, x, y) {
       const d = segDist(x, y, f.a, f.b);
@@ -324,9 +343,25 @@ const MG = (() => { const R = typeof window !== 'undefined' ? window : typeof se
   }
 
   /* ---------- build ---------- */
-  const ZONE_TYPES = new Set(['sand', 'water', 'bridge', 'belt', 'plank', 'tide', 'rough', 'collar', 'green', 'mud', 'rock', 'land', 'slope', 'funnel', 'ice', 'carpet']);
+  const ZONE_TYPES = new Set(['sand', 'water', 'bridge', 'belt', 'plank', 'tide', 'rough', 'collar', 'green', 'mud', 'rock', 'land', 'slope', 'funnel', 'ice', 'carpet',
+    'gravel', 'snow', 'obsidian', 'ash', 'moss', 'flow', 'lava', 'vent',
+    'gap', 'surf', 'roof', 'metal', 'puddle', 'glass', 'floor', 'rug', 'regolith', 'dust', 'wetsand',
+    'gust', 'savanna', 'cloud', 'temple',
+    'deck', 'playmat', 'leaves', 'wetleaves', 'seabed', 'seagrass', 'whirl']);
 
-  function buildHole(def, pack, index) {
+  // how lively each kind of wall is (rails are 0.72)
+  const WALL_E = { hedge: 0.45, rock: 0.55, snow: 0.22, bamboo: 0.62, basalt: 0.5, shrine: 0.55, ice: 0.8, wood: 0.65,
+    ac: 0.5, brick: 0.5, bookcase: 0.5, module: 0.55, crate: 0.5,
+    karst: 0.55, temple: 0.5, serpent: 0.5, toyblock: 0.6, coral: 0.4 };
+  const WALL_SND = new Set(['snow', 'bamboo', 'basalt', 'shrine', 'ice', 'ac', 'brick', 'bookcase', 'module', 'crate']);
+  const WALL_SND_AS = { karst: 'rock', temple: 'stone', serpent: 'stone', toyblock: 'bamboo', coral: 'rock' };
+  const POST = { volcano: { e: 0.5, snd: 'basalt' }, kyoto: { e: 0.55, snd: 'shrine' }, bali: { e: 0.55, snd: 'shrine' }, winter: { e: 0.3, snd: 'snow' },
+    city: { e: 0.6, snd: 'metal' }, manor: { e: 0.5, snd: 'metal' }, moon: { e: 0.6, snd: 'metal' }, tropical: { e: 0.42, snd: 'palm' },
+    komodo: { e: 0.42, snd: 'palm' }, rajaampat: { e: 0.5, snd: 'rock' }, sky: { e: 0.55, snd: 'rock' }, jungle: { e: 0.5, snd: 'stone' },
+    pirate: { e: 0.5, snd: 'crate' }, toyroom: { e: 0.7, snd: null }, autumn: { e: 0.45, snd: 'rock' }, reef: { e: 0.4, snd: 'rock' } };
+
+  // The outline of a hole: everything but the height map and the Goofy helpers. Cheap, used for maps and cards.
+  function shapeHole(def, pack, index) {
     const kind = def.kind || 'mini';
     const L = {
       id: (pack ? pack.id : 'x') + '-' + (index + 1), pack: pack ? pack.id : null, index,
@@ -335,6 +370,7 @@ const MG = (() => { const R = typeof window !== 'undefined' ? window : typeof se
       walls: [], logs: [], bumpers: [], zones: [], movers: (def.movers || []).map(m => ({ ...m })),
       pipes: (def.pipes || []).map(p => ({ ...p })),
       decor: def.decor || {}, def,
+      gravity: def.gravity ?? (pack && pack.gravity) ?? 1,
       art: { greens: [], collars: [], lanePoly: null, walls: [], logs: [], posts: [], rocks: [], zones: [], bridges: [], belts: [], planks: [] },
     };
     if (kind === 'mini') {
@@ -366,26 +402,46 @@ const MG = (() => { const R = typeof window !== 'undefined' ? window : typeof se
       if (!ZONE_TYPES.has(z.type)) throw new Error(L.id + ': unknown zone ' + z.type);
       const out = { type: z.type };
       if (z.type === 'tide') out.band = { ...z.band };
-      else if (z.circle && (z.type === 'funnel')) out.circle = z.circle;
+      else if (z.circle && (z.type === 'funnel' || z.type === 'vent' || z.type === 'whirl')) out.circle = z.circle;
       else out.poly = shapePoly(z);
       if (z.dir) out.dir = z.dir;
       if (z.grade != null) out.grade = z.grade;
       if (z.v) out.v = z.v;
       if (z.pivot) { out.pivot = z.pivot; out.axis = z.axis; }
       if (z.kind) out.kind = z.kind;
+      if (z.look) out.look = z.look;
+      if (z.dry) out.dry = z.dry;
+      if (z.rake) out.rake = z.rake;
+      if (z.type === 'vent') { out.period = z.period; out.on = z.on; out.phase = z.phase; out.push = z.push; }
+      if (z.type === 'surf') { out.period = z.period; out.phase = z.phase; out.push = z.push; out.reach = z.reach; }
+      if (z.sway) out.sway = { ...z.sway };
+      if (z.move) out.move = { ...z.move };
+      if (z.type === 'whirl') { out.spin = z.spin; out.pull = z.pull; out.eye = z.eye; }
+      if (z.type === 'gust') { out.period = z.period; out.on = z.on; out.phase = z.phase; out.push = z.push; out.rise = z.rise; out.fall = z.fall; }
       L.zones.push(out);
       L.art.zones.push({ ...out, look: z.look, src: z });
     }
     for (const w of def.walls || []) {
       const pts = shapePoly(w);
-      L.walls.push({ pts, e: w.look === 'hedge' ? 0.45 : w.look === 'rock' ? 0.55 : undefined });
+      L.walls.push({ pts, e: w.e ?? WALL_E[w.look], snd: WALL_SND.has(w.look) ? w.look : WALL_SND_AS[w.look] || null });
       L.art.walls.push({ pts, look: w.look || 'stone', h: w.h });
     }
-    for (const g of def.logs || []) { L.logs.push({ a: g.a, b: g.b, r: g.r || 6, e: g.look === 'pipe' ? 0.6 : 0.5 }); L.art.logs.push({ ...g, r: g.r || 6 }); }
-    for (const p of def.posts || []) { L.bumpers.push([p[0], p[1], p[2], 0.75]); L.art.posts.push(p); }
+    for (const g of def.logs || []) { L.logs.push({ a: g.a, b: g.b, r: g.r || 6, e: g.look === 'pipe' ? 0.6 : g.look === 'bamboo' ? 0.62 : 0.5, snd: g.look === 'bamboo' ? 'bamboo' : null }); L.art.logs.push({ ...g, r: g.r || 6 }); }
+    const th = pack && POST[pack.theme];   // stone lanterns, basalt and snowmen are not rubber
+    for (const p of def.posts || []) { L.bumpers.push([p[0], p[1], p[2], th ? th.e : 0.75, th ? th.snd : null]); L.art.posts.push(p); }
+    // update 5: springy toy bumpers kick the ball away
+    for (const p of def.springs || []) { L.bumpers.push([p[0], p[1], p[2], 0.8, 'spring', p[3] ?? 115]); (L.art.springs = L.art.springs || []).push(p); }
     for (const p of def.rocks || []) { L.bumpers.push([p[0], p[1], p[2], 0.55]); L.art.rocks.push(p); }
-
     L.bbox = polyBBox(L.boundary);
+    // the ball can take off over crests and ramps: low gravity, or holes with jump ramps
+    L.hops = def.hops ?? (pack && pack.hops) ?? (L.gravity < 1 || (def.terrain || []).some(f => f.f === 'kicker'));
+    // path length from tee to cup along the lane, for the HUD and the checker
+    L.length = def.lane ? denseCurve(def.lane.pts, 4).total : Math.hypot(L.cup[0] - L.tee[0], L.cup[1] - L.tee[1]);
+    return L;
+  }
+
+  function buildHole(def, pack, index) {
+    const L = shapeHole(def, pack, index);
     L.height = buildHeight(def, L.bbox);
 
     // Goofy helpers: decoy spots, the shy hole's groove, how far the wandering hole may go
@@ -393,9 +449,7 @@ const MG = (() => { const R = typeof window !== 'undefined' ? window : typeof se
     L.decoys = def.decoys || autoDecoys(W, L);
     L.groove = def.groove || autoGroove(W, L);
     L.wander = def.wander || { r: freeRadius(W, L.cup, 70) > 45 ? Math.min(70, freeRadius(W, L.cup, 70) - 14) : 0 };
-    L.movesParts = L.movers.length > 0 || L.zones.some(z => z.type === 'tide');
-    // path length from tee to cup along the lane, for the HUD and the checker
-    L.length = def.lane ? denseCurve(def.lane.pts, 4).total : Math.hypot(L.cup[0] - L.tee[0], L.cup[1] - L.tee[1]);
+    L.movesParts = L.movers.length > 0 || L.zones.some(z => z.type === 'tide' || z.type === 'vent' || z.type === 'surf' || z.type === 'gust' || z.sway || z.move);
     return L;
   }
 
@@ -463,6 +517,17 @@ const MG = (() => { const R = typeof window !== 'undefined' ? window : typeof se
     return cache.get(key);
   };
   MG.holeFromDef = (def, pack, index) => buildHole(def, pack, index);
+  const shapes = new Map();
+  MG.holeShape = function (packId, index) {
+    const key = packId + ':' + index;
+    if (cache.has(key)) return cache.get(key);
+    if (!shapes.has(key)) {
+      const pack = MG.packById(packId);
+      if (!pack || !pack.holes[index]) throw new Error('No hole ' + key);
+      shapes.set(key, shapeHole(pack.holes[index], pack, index));
+    }
+    return shapes.get(key);
+  };
   MG.geo = { denseCurve, lanePoly, blobPts, roundRect, circlePts, bandPts, shapePoly, grow, heightFn, buildHeight, fbm, vn, segDist, simplify, widthAt };
 })();
 

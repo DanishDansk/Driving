@@ -66,7 +66,43 @@ const PHYS = (() => {
       belt:   { roll: 1.1,  slide: 1.15 },
       rock:   { roll: 1.25, slide: 1.05 },
       ice:    { roll: 0.12, slide: 0.15 },
+      // update 2
+      gravel:   { roll: 3.4,  slide: 1.9 },    // raked gravel: slower across the grooves, see _rake
+      snow:     { roll: 6.2,  slide: 2.6 },    // soft snow
+      obsidian: { roll: 0.5,  slide: 0.55 },   // volcanic glass, very fast
+      ash:      { roll: 4.2,  slide: 2.2 },    // loose ash
+      moss:     { roll: 1.9,  slide: 1.3 },
+      crust:    { roll: 1.35, slide: 1.1 },    // cooled lava where a surge pulled back
+      flow:     { roll: 2.2,  slide: 1.6 },    // the stone bed of a running water channel
+      // update 3
+      roof:     { roll: 1.5,  slide: 1.25 },   // rubber roof membrane
+      metal:    { roll: 0.8,  slide: 0.8 },    // steel deck plates
+      puddle:   { roll: 3.6,  slide: 2.0 },    // rain puddle
+      glass:    { roll: 0.55, slide: 0.55 },   // skylight
+      floor:    { roll: 0.85, slide: 0.9 },    // polished floorboards
+      rug:      { roll: 2.2,  slide: 1.5 },    // thick old rug
+      regolith: { roll: 1.3,  slide: 1.2 },    // packed moon dust
+      dust:     { roll: 6.5,  slide: 2.4 },    // deep moon dust, like sand
+      wetsand:  { roll: 1.5,  slide: 1.3 },    // firm wet sand where the waves run up
+      surf:     { roll: 1.6,  slide: 1.4 },    // a thin sheet of wave water over the sand
+      // update 4
+      savanna:  { roll: 3.0,  slide: 1.7 },    // dry savanna grass on Komodo
+      cloud:    { roll: 3.4,  slide: 2.0 },    // a bank of cloud between sky islands: soft, the ball sinks in
+      temple:   { roll: 1.15, slide: 1.05 },   // worn temple flagstones
+      // update 5
+      deck:     { roll: 0.95, slide: 0.95 },   // a ship's deck: scrubbed planks
+      playmat:  { roll: 1.3,  slide: 1.15 },   // foam play mat on the toy room floor
+      leaves:   { roll: 4.6,  slide: 2.2 },    // a pile of dry fallen leaves
+      wetleaves:{ roll: 0.62, slide: 0.6 },    // wet leaves pressed flat: slippery
+      seabed:   { roll: 1.45, slide: 1.25 },   // firm rippled sand on the sea floor
+      seagrass: { roll: 3.2,  slide: 1.8 },    // a meadow of sea grass
     },
+    VENT_PUSH: 900,        // steam vent, push at the centre at full blast (cm/s^2)
+    SURF_PUSH: 520,        // a wave running up the beach (cm/s^2)
+    GUST_PUSH: 240,        // a gust of wind across a sky island, or a temple water jet (cm/s^2), at full strength
+    GHOST_E: 0.35,         // ghosts are soft
+    SPRING_KICK: 115,      // a springy toy bumper adds this much speed (cm/s) when it is hit
+    TRAIN_E: 0.6,          // toy train cars
   };
   P.ROLL_DECEL = P.STIMP_SPEED * P.STIMP_SPEED / (2 * P.STIMP);   // about 69 cm/s^2
   return P;
@@ -80,9 +116,9 @@ function shotSpeed(power) {
 }
 
 // How far a putt rolls on a flat green at this power and green speed (cm). Skid, then roll.
-function flatRoll(power, stimp = PHYS.STIMP, roll = 1) {
+function flatRoll(power, stimp = PHYS.STIMP, roll = 1, g = PHYS.G) {
   const v0 = shotSpeed(power), v1 = v0 * 5 / 7;
-  const skid = (v0 * v0 - v1 * v1) / (2 * PHYS.MU_SLIDE * PHYS.G);
+  const skid = (v0 * v0 - v1 * v1) / (2 * PHYS.MU_SLIDE * g);
   const decel = PHYS.STIMP_SPEED * PHYS.STIMP_SPEED / (2 * stimp) * roll;
   return skid + v1 * v1 / (2 * decel);
 }
@@ -131,7 +167,7 @@ function hash01(a, b) {
  */
 function rollDynamics(ball, S, dt) {
   const roll = S.roll;
-  const muG = PHYS.MU_SLIDE * S.slide * PHYS.G;
+  const muG = PHYS.MU_SLIDE * S.slide * (S.g || PHYS.G);
   const sx = ball.vx - ball.wx, sy = ball.vy - ball.wy;
   const slip = Math.hypot(sx, sy);
 
@@ -220,6 +256,16 @@ function hitCircle(ball, cx, cy, r, e) {
   return contact(ball, dx / d, dy / d, R - d, 0, 0, e, PHYS.RAIL_MU);
 }
 
+// A round body moving at (cvx, cvy): drifting ghosts.
+function hitCircleV(ball, cx, cy, r, cvx, cvy, e) {
+  const dx = ball.x - cx, dy = ball.y - cy, R = r + PHYS.BALL_R;
+  const d2 = dx * dx + dy * dy;
+  if (d2 >= R * R) return 0;
+  const d = Math.sqrt(d2);
+  if (d < 1e-7) return contact(ball, 0, -1, R, cvx, cvy, e, PHYS.RAIL_MU);
+  return contact(ball, dx / d, dy / d, R - d, cvx, cvy, e, PHYS.RAIL_MU);
+}
+
 // Capsule from (px,py) to (tx,ty), radius rad. If omega is set it spins about (px,py).
 function hitCapsule(ball, px, py, tx, ty, rad, omega, e) {
   const abx = tx - px, aby = ty - py, len2 = abx * abx + aby * aby;
@@ -304,6 +350,11 @@ class World {
     this.spiral = this.curse === 'spiral' ? (opts.spiralDir || 1) * 26 : 0;   // sideways pull (cm/s^2)
     this.hungry = this.curse === 'hungry';
     this.base = level.base || 'green';
+    // update 3: low gravity (Moon Base). Slopes, the skid and the drop into the cup use it; the
+    // rolling resistance does not, so a putt's length feels normal. hops: the ball can leave the
+    // ground over a crest or a ramp and fly (only on holes that ask for it, so older holes never change).
+    this.g = PHYS.G * (level.gravity || 1);
+    this.hops = !!level.hops;
 
     this.boundary = level.boundary;
     this.walls = level.walls || [];
@@ -332,28 +383,34 @@ class World {
     // rails, walls and logs go into a broad-phase grid
     this.segs = [];
     this._addPoly(this.boundary, PHYS.RAIL_E);
-    for (const w of this.walls) this._addPoly(w.pts || w, w.e || PHYS.RAIL_E);
-    this.caps = (level.logs || []).map(c => ({ ax: c.a[0], ay: c.a[1], bx: c.b[0], by: c.b[1], r: c.r, e: c.e || PHYS.ROCK_E }));
-    this.bumpers = (level.bumpers || []).map(b => ({ x: b[0], y: b[1], r: b[2], e: b[3] || PHYS.POST_E }));
+    for (const w of this.walls) this._addPoly(w.pts || w, w.e || PHYS.RAIL_E, w.snd);
+    this.caps = (level.logs || []).map(c => ({ ax: c.a[0], ay: c.a[1], bx: c.b[0], by: c.b[1], r: c.r, e: c.e || PHYS.ROCK_E, snd: c.snd || null }));
+    this.bumpers = (level.bumpers || []).map(b => ({ x: b[0], y: b[1], r: b[2], e: b[3] || PHYS.POST_E, snd: b[4] || null, kick: b[5] || 0 }));
     this._buildGrid();
 
     this.zones = (level.zones || []).map(World._zone);
+    this.vents = this.zones.filter(z => z.type === 'vent');
+    this.tides = this.zones.filter(z => z.type === 'tide');
+    this.surfs = this.zones.filter(z => z.type === 'surf');
+    this.gusts = this.zones.filter(z => z.type === 'gust');
     this.H = level.height || null;
     this.movers = (level.movers || []).map(World._mover);
     this.portals = (level.pipes || level.portals || []).map(p => ({
       a: { x: p.a[0], y: p.a[1] }, b: { x: p.b[0], y: p.b[1] },
       dir: p.dir == null ? null : p.dir * Math.PI / 180, keep: p.keep ?? 0.85, oneWay: p.dir != null,
+      rIn: p.r || PHYS.PORTAL_R * 0.7,
+      speed: p.speed || 0, loft: p.loft || 0, look: p.look || null,
     }));
     this._s = {};
   }
 
-  _addPoly(pts, e) {
+  _addPoly(pts, e, snd = null) {
     const m = PHYS.BALL_R + 1;
     for (let i = 0; i < pts.length; i++) {
       const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
       if (Math.abs(ax - bx) < 1e-9 && Math.abs(ay - by) < 1e-9) continue;
       this.segs.push({
-        ax, ay, bx, by, e,
+        ax, ay, bx, by, e, snd,
         minx: Math.min(ax, bx) - m, maxx: Math.max(ax, bx) + m,
         miny: Math.min(ay, by) - m, maxy: Math.max(ay, by) + m,
       });
@@ -405,7 +462,51 @@ class World {
       zone.dx = z.dir[0] / l;
       zone.dy = z.dir[1] / l;
     }
-    if (z.type === 'belt') { zone.vx = z.v[0]; zone.vy = z.v[1]; }
+    if (z.type === 'belt' || z.type === 'flow') { zone.vx = z.v[0]; zone.vy = z.v[1]; }
+    // hazards that cost a stroke like water: lava (and lava surges)
+    if (z.type === 'lava' || (z.type === 'tide' && z.look === 'lava')) zone.hz = 'lava';
+    if (z.type === 'tide') zone.dry = z.dry || (zone.hz === 'lava' ? 'crust' : 'mud');
+    if (z.type === 'gravel' && z.rake) {
+      // grooves run along rake.dir, or round rake.center in rings
+      if (z.rake.center) zone.rc = { x: z.rake.center[0], y: z.rake.center[1] };
+      else { const d = z.rake.dir || [0, 1], l = Math.hypot(d[0], d[1]) || 1; zone.rx = d[0] / l; zone.ry = d[1] / l; }
+      zone.steer = z.rake.steer ?? 2.4;
+    }
+    if (z.type === 'vent') {
+      // a puff every `period` s lasting `on` s, on the course clock
+      zone.vent = { period: z.period || 4, on: z.on || 1.2, phase: z.phase || 0, push: z.push || PHYS.VENT_PUSH };
+    }
+    if (z.type === 'gap') zone.hz = 'gap';
+    // update 5: a rocking ship's deck tilts to and fro along dir on the course clock (grade in %, at its steepest)
+    if (z.type === 'deck' && z.sway) {
+      const d = z.dir || [1, 0], l = Math.hypot(d[0], d[1]) || 1;
+      zone.dx = d[0] / l; zone.dy = d[1] / l;
+      zone.sway = { period: z.sway.period || 6, phase: z.sway.phase || 0, grade: z.sway.grade || 4 };
+    }
+    // leaves the wind moves: the whole patch slides to and fro by (dx, dy) on the course clock
+    if (z.move) {
+      zone.move = { dx: z.move.dx || 0, dy: z.move.dy || 0, period: z.move.period || 10, phase: z.move.phase || 0 };
+      const b = zone.bbox, ax = Math.abs(zone.move.dx), ay = Math.abs(zone.move.dy);
+      zone.bbox = { minx: b.minx - ax, maxx: b.maxx + ax, miny: b.miny - ay, maxy: b.maxy + ay };
+    }
+    // a whirlpool: swirls a rolling ball round its eye (spin > 0 turns clockwise on screen) and draws it in a little
+    if (z.type === 'whirl') zone.whirl = { spin: z.spin ?? 260, pull: z.pull ?? 60, eye: z.eye ?? 0.3 };      // a drop: off a roof, through a floor, into a chasm
+    if (z.type === 'gust') {
+      // a gust along dir on the course clock: every `period` s it blows for `on` s, rising over `rise` s and dying over `fall` s.
+      // It only pushes a ball that is rolling: a ball at rest sits tight.
+      zone.gust = { period: z.period || 5, on: z.on || 1.6, phase: z.phase || 0, push: z.push || PHYS.GUST_PUSH, rise: z.rise || 0.4, fall: z.fall || 0.6 };
+      zone.look = z.look || 'wind';
+      if (!z.dir) { zone.dx = 1; zone.dy = 0; }
+    }
+    if (z.type === 'surf') {
+      // waves run up the beach along dir (inland) on the course clock, then wash back
+      const d = z.dir || [0, -1], l = Math.hypot(d[0], d[1]) || 1;
+      zone.dx = d[0] / l; zone.dy = d[1] / l;
+      let s0 = Infinity, s1 = -Infinity;
+      for (const [px, py] of zone.poly) { const s = px * zone.dx + py * zone.dy; if (s < s0) s0 = s; if (s > s1) s1 = s; }
+      zone.s0 = s0; zone.len = s1 - s0;
+      zone.surf = { period: z.period || 6, phase: z.phase || 0, push: z.push || PHYS.SURF_PUSH, reach: z.reach ?? 0.9 };
+    }
     if (z.type === 'plank') {      // seesaw plank: pushes the ball away from its pivot along its axis
       zone.px = z.pivot[0]; zone.py = z.pivot[1];
       const l = Math.hypot(z.axis[0], z.axis[1]) || 1;
@@ -434,12 +535,24 @@ class World {
         arms: m.arms || 4, speed: m.speed ?? 1.1, phase: m.phase || 0, thick: m.thick || 5, roof: m.roof,
       };
     }
+    if (m.type === 'drift') {   // drifts along a loop or a figure of eight; with fade it turns see-through now and then
+      return {
+        type: 'drift', look: m.look || 'ghost', x: m.x, y: m.y, ax: m.ax || 0, ay: m.ay || 0, fx: m.fx || 1, fy: m.fy || 1,
+        py: m.py ?? Math.PI / 2, period: m.period || 8, phase: m.phase || 0, r: m.r || 13, e: m.e ?? PHYS.GHOST_E,
+        fade: m.fade ? { period: m.fade.period || 7, off: m.fade.off || 2.5, phase: m.fade.phase || 0 } : null,
+      };
+    }
+    if (m.type === 'train') {   // update 5: a toy train going round its track
+      return { type: 'train', look: m.look || 'train', x: m.x, y: m.y, rx: m.rx || 80, ry: m.ry || 50, period: m.period || 8, phase: m.phase || 0,
+        dir: m.dir === -1 ? -1 : 1, cars: m.cars || 3, gap: m.gap || 19, r: m.r || 6.5 };
+    }
     throw new Error('Unknown mover type: ' + m.type);
   }
 
   static inZone(z, x, y, t) {
     const b = z.bbox;
     if (x < b.minx || x > b.maxx || y < b.miny || y > b.maxy) return false;
+    if (z.move) { const o = World.moveOff(z, t || 0); x -= o.x; y -= o.y; }
     if (z.circle) {
       const dx = x - z.circle.x, dy = y - z.circle.y;
       return dx * dx + dy * dy <= z.circle.r * z.circle.r;
@@ -455,7 +568,76 @@ class World {
   }
   static tideY(b, x) { return b.y + b.amp * Math.sin(x * (b.k || 0.02) + (b.seed || 0)); }
 
+  // Steam vent: 0 when quiet, up to 1 at full blast. u is the time into the cycle.
+  static ventPower(z, t) {
+    const v = z.vent, u = ((t + v.phase) % v.period + v.period) % v.period;
+    if (u >= v.on) return 0;
+    return Math.min(1, u / 0.2, (v.on - u) / 0.45);
+  }
+  // Gust of wind or water jet: 0 when calm, up to 1 at full strength.
+  static gustPower(z, t) {
+    const v = z.gust, u = ((t + v.phase) % v.period + v.period) % v.period;
+    if (u >= v.on) return 0;
+    return Math.min(1, u / v.rise, (v.on - u) / v.fall);
+  }
+  // Seconds until the next gust starts (0 while it is blowing).
+  static gustWait(z, t) {
+    const v = z.gust, u = ((t + v.phase) % v.period + v.period) % v.period;
+    return u < v.on ? 0 : v.period - u;
+  }
+  // Seconds until the next puff starts (0 while it is blowing).
+  static ventWait(z, t) {
+    const v = z.vent, u = ((t + v.phase) % v.period + v.period) % v.period;
+    return u < v.on ? 0 : v.period - u;
+  }
+
   static spinnerAngle(m, t) { return m.phase + m.speed * t; }
+
+  /* ---------- update 5 ---------- */
+  // How far a moving patch of leaves has blown from where it was drawn.
+  static moveOff(z, t) {
+    const v = z.move, s = Math.sin(2 * Math.PI * (t + v.phase) / v.period);
+    return { x: v.dx * s, y: v.dy * s };
+  }
+  // A rocking deck: -1 .. 1, how far it leans along its dir right now (gentle at the ends of each roll).
+  static swayTilt(z, t) { const v = z.sway; return Math.sin(2 * Math.PI * (t + v.phase) / v.period); }
+  // The toy train: where each car is and how it moves. It runs round an oval track (rx, ry about x, y).
+  static trainCars(m, t) {
+    const w = 2 * Math.PI / m.period, out = [], R = (m.rx + m.ry) / 2;
+    for (let k = 0; k < m.cars; k++) {
+      const a = m.dir * (w * t + m.phase) - m.dir * k * m.gap / R;
+      const x = m.x + m.rx * Math.cos(a), y = m.y + m.ry * Math.sin(a);
+      const vx = -m.rx * Math.sin(a) * w * m.dir, vy = m.ry * Math.cos(a) * w * m.dir;
+      out.push({ x, y, vx, vy, hd: Math.atan2(vy, vx), engine: k === 0 });
+    }
+    return out;
+  }
+
+  // Drifting ghost: where it is, how fast it moves, whether a ball can hit it, and how visible it is.
+  static driftState(m, t) {
+    const w = 2 * Math.PI / m.period, a = w * t + m.phase;
+    const x = m.x + m.ax * Math.sin(m.fx * a), y = m.y + m.ay * Math.sin(m.fy * a + m.py);
+    const vx = m.ax * m.fx * w * Math.cos(m.fx * a), vy = m.ay * m.fy * w * Math.cos(m.fy * a + m.py);
+    let solid = true, alpha = 1;
+    if (m.fade) {
+      const F = m.fade, u = ((t + F.phase) % F.period + F.period) % F.period;
+      if (u < F.off) {
+        solid = false;
+        const k = 0.35;
+        alpha = u < k ? 1 - 0.85 * (u / k) : u > F.off - k ? 0.15 + 0.85 * ((u - (F.off - k)) / k) : 0.15;
+      }
+    }
+    return { x, y, vx, vy, solid, alpha };
+  }
+
+  // Waves on the beach: how far up the sheet of water reaches (cm from the sea edge), and the push (+ inland, - back out).
+  static surfState(z, t) {
+    const v = z.surf, u = (((t + v.phase) % v.period) + v.period) % v.period / v.period;
+    let front = 0, f = 0;
+    if (u < 0.3) { const k = u / 0.3; front = Math.sin(k * Math.PI / 2); f = 1 - 0.6 * k; }
+    else if (u < 0.75) { const k = (u - 0.3) / 0.45; front = Math.cos(k * Math.PI / 2); f = -0.5 * Math.sin(k * Math.PI); }
+    return { front: front * z.len * v.reach, f };
+  }
 
   // Gates can hold open and shut: 'hold' flattens the sine into a square-ish wave.
   static sliderState(m, t) {
@@ -541,28 +723,79 @@ class World {
 
   // Ground under (x, y). Later zones override earlier ones; slopes add up.
   surfaceAt(x, y, out = {}) {
-    out.kind = this.base; out.ax = 0; out.ay = 0; out.water = false; out.gvx = 0; out.gvy = 0; out.plank = null;
+    out.kind = this.base; out.ax = 0; out.ay = 0; out.water = false; out.gvx = 0; out.gvy = 0; out.plank = null; out.hz = null; out.rake = null; out.g = this.g;
     if (this.H) {
       const gx = bilerp(this.H, this.H.gx, x, y), gy = bilerp(this.H, this.H.gy, x, y);
-      out.ax = -PHYS.G * gx; out.ay = -PHYS.G * gy;
+      out.ax = -this.g * gx; out.ay = -this.g * gy;
     }
     for (const z of this.zones) {
       if (!World.inZone(z, x, y, this.t)) continue;
       switch (z.type) {
-        case 'water': out.water = true; break;
+        case 'water': out.water = true; out.hz = null; break;
+        case 'lava': out.water = true; out.hz = 'lava'; break;
+        case 'gap': out.water = true; out.hz = 'gap'; break;
+        case 'roof': case 'metal': case 'puddle': case 'glass': case 'floor': case 'rug': case 'regolith': case 'dust': case 'wetsand':
+        case 'savanna': case 'cloud': case 'temple':
+        case 'playmat': case 'seabed': case 'seagrass':
+          out.kind = z.type; out.water = false; break;
+        case 'leaves': case 'wetleaves': out.kind = z.type; break;
+        case 'deck': {
+          out.kind = 'deck'; out.water = false;
+          if (z.sway) { const a = this.g * z.sway.grade / 100 * World.swayTilt(z, this.t); out.ax += z.dx * a; out.ay += z.dy * a; }
+          break;
+        }
+        case 'whirl': {
+          const c = z.circle, dx = x - c.x, dy = y - c.y, d = Math.hypot(dx, dy);
+          if (d > 0.5) {
+            const q = Math.min(1, d / c.r), e1 = z.whirl.eye, e0 = e1 * 0.27, u = (q - e0) / (e1 - e0), eye = q < e0 ? 0 : q < e1 ? u * u * (3 - 2 * u) : 1;   // calm in the eye
+            const f = Math.sin(Math.PI * q) * eye, ux = dx / d, uy = dy / d;
+            out.ax += (-uy * z.whirl.spin - ux * z.whirl.pull) * f; out.ay += (ux * z.whirl.spin - uy * z.whirl.pull) * f;
+          }
+          break;
+        }
+        case 'gust': {
+          const p = World.gustPower(z, this.t);
+          if (p > 0) { const a = z.gust.push * p; out.ax += z.dx * a; out.ay += z.dy * a; }
+          break;
+        }
+        case 'surf': {
+          const st = World.surfState(z, this.t), sd = x * z.dx + y * z.dy - z.s0;
+          out.water = false;
+          if (sd < st.front) {
+            const a = z.surf.push * st.f;
+            out.ax += z.dx * a; out.ay += z.dy * a;
+            out.kind = 'surf';
+          } else out.kind = 'wetsand';
+          break;
+        }
         case 'bridge': out.water = false; out.kind = 'bridge'; break;
         case 'land': out.water = false; out.kind = z.kind || 'green'; break;
         case 'surface': out.kind = z.kind; if (z.kind !== 'sand') out.water = false; break;
-        case 'sand': case 'ice': case 'rough': case 'collar': case 'green': case 'carpet': case 'mud': case 'rock': out.kind = z.type; break;
+        case 'sand': case 'ice': case 'rough': case 'collar': case 'green': case 'carpet': case 'mud': case 'rock':
+        case 'snow': case 'obsidian': case 'ash': case 'moss': out.kind = z.type; break;
+        case 'gravel': out.kind = 'gravel'; out.rake = z.steer ? z : null; break;
+        case 'flow': out.kind = 'flow'; out.gvx = z.vx; out.gvy = z.vy; out.water = false; break;
+        case 'vent': {
+          const p = World.ventPower(z, this.t);
+          if (p > 0) {
+            const c = z.circle, dx = x - c.x, dy = y - c.y, d = Math.hypot(dx, dy), f = 1 - (d / c.r) ** 2;
+            if (f > 0) {
+              const a = z.vent.push * p * (0.25 + 0.75 * f);
+              const ux = d > 0.5 ? dx / d : (z.dx ?? 0), uy = d > 0.5 ? dy / d : (z.dy ?? -1);
+              out.ax += ux * a; out.ay += uy * a;
+            }
+          }
+          break;
+        }
         case 'slope': {
-          const a = PHYS.G * z.grade / 100;
+          const a = this.g * z.grade / 100;
           out.ax += z.dx * a; out.ay += z.dy * a;
           break;
         }
         case 'funnel': {
           const dx = z.circle.x - x, dy = z.circle.y - y, d = Math.hypot(dx, dy);
           if (d > 1e-6) {
-            const a = PHYS.G * z.grade / 100 * clamp(d / 6, 0, 1);
+            const a = this.g * z.grade / 100 * clamp(d / 6, 0, 1);
             out.ax += dx / d * a; out.ay += dy / d * a;
           }
           break;
@@ -570,7 +803,7 @@ class World {
         case 'belt': out.kind = 'belt'; out.gvx = z.vx; out.gvy = z.vy; out.water = false; break;
         case 'plank': {
           const s = (x - z.px) * z.ux + (y - z.py) * z.uy;
-          const k = clamp(s / 3, -1, 1), a = PHYS.G * z.grade / 100 * k;
+          const k = clamp(s / 3, -1, 1), a = this.g * z.grade / 100 * k;
           out.ax += z.ux * a; out.ay += z.uy * a;
           out.kind = 'bridge'; out.water = false; out.plank = z;
           break;
@@ -579,8 +812,8 @@ class World {
           const b = z.band;
           if (x < b.x0 || x > b.x1) break;
           const dy = Math.abs(y - World.tideY(b, x));
-          if (dy < World.tideHalf(b, this.t)) out.water = true;
-          else if (dy < b.wmax / 2) out.kind = 'mud';
+          if (dy < World.tideHalf(b, this.t)) { out.water = true; out.hz = z.hz || null; }
+          else if (dy < b.wmax / 2) out.kind = z.dry;
           break;
         }
         default: break;
@@ -617,7 +850,7 @@ class World {
   }
 
   makeBall(x, y) {
-    return { x, y, z: PHYS.BALL_R, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, kind: '', rest: 0, time: 0, lock: null, air: false, cupRef: null, inZone: false, entry: 0, ex: 0, ey: 0, spit: 0, lastDry: [x, y] };
+    return { x, y, z: PHYS.BALL_R, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, kind: '', rest: 0, time: 0, lock: null, air: false, cupRef: null, inZone: false, entry: 0, ex: 0, ey: 0, spit: 0, lastDry: [x, y], fly: false, az: 0, avz: 0, wash: false };
   }
 
   launch(ball, angle, speed) {
@@ -628,11 +861,35 @@ class World {
     ball.rest = 0;
     ball.time = 0;
     ball.lastDry = [ball.x, ball.y];
+    ball.fly = false;
+    ball.wash = false;
+  }
+
+  // Would a ball here be pushed into something solid? Moving parts use this so they never crush the ball into a wall.
+  _crushed(x, y) {
+    const R = PHYS.BALL_R, m = R * 0.75;
+    if (!pointInPoly(x, y, this.boundary)) return true;
+    for (const w of this.walls) if (pointInPoly(x, y, w.pts || w)) return true;
+    for (const s of this.segs) {
+      if (x < s.minx - m || x > s.maxx + m || y < s.miny - m || y > s.maxy + m) continue;
+      const abx = s.bx - s.ax, aby = s.by - s.ay;
+      const t = clamp(((x - s.ax) * abx + (y - s.ay) * aby) / (abx * abx + aby * aby), 0, 1);
+      if (Math.hypot(x - s.ax - abx * t, y - s.ay - aby * t) < m) return true;
+    }
+    for (const b of this.bumpers) if (Math.hypot(x - b.x, y - b.y) < b.r + m) return true;
+    for (const c of this.caps) {
+      const abx = c.bx - c.ax, aby = c.by - c.ay, l2 = abx * abx + aby * aby || 1;
+      const t = clamp(((x - c.ax) * abx + (y - c.ay) * aby) / l2, 0, 1);
+      if (Math.hypot(x - c.ax - abx * t, y - c.ay - aby * t) < c.r + m) return true;
+    }
+    return false;
   }
 
   collideMovers(ball, emit) {
-    let impact = 0;
+    let impact = 0, look = null;
     for (const m of this.movers) {
+      const before = impact;
+      const sx = ball.x, sy = ball.y, svx = ball.vx, svy = ball.vy, swx = ball.wx, swy = ball.wy, srest = ball.rest;
       if (m.type === 'spinner') {
         const a0 = World.spinnerAngle(m, this.t);
         for (let k = 0; k < m.arms; k++) {
@@ -647,9 +904,25 @@ class World {
       } else if (m.type === 'blade') {
         const s = World.bladeState(m, this.t);
         if (s.on) impact = Math.max(impact, hitBox(ball, s.x, m.y, m.thick / 2, m.thick / 2, s.vx, 0));
+      } else if (m.type === 'drift') {
+        const s = World.driftState(m, this.t);
+        if (s.solid) impact = Math.max(impact, hitCircleV(ball, s.x, s.y, m.r, s.vx, s.vy, m.e));
+      } else if (m.type === 'train') {
+        // each car is two round ends, a little apart along the track
+        for (const c of World.trainCars(m, this.t)) {
+          const ux = Math.cos(c.hd), uy = Math.sin(c.hd), h = m.r * 0.6;
+          impact = Math.max(impact, hitCircleV(ball, c.x + ux * h, c.y + uy * h, m.r, c.vx, c.vy, PHYS.TRAIN_E), hitCircleV(ball, c.x - ux * h, c.y - uy * h, m.r, c.vx, c.vy, PHYS.TRAIN_E));
+        }
       }
+      if ((ball.x !== sx || ball.y !== sy) && this._crushed(ball.x, ball.y) && !this._crushed(sx, sy)) {
+        // the part would crush the ball against a wall: the ball slips under it instead
+        ball.x = sx; ball.y = sy; ball.vx = svx; ball.vy = svy; ball.wx = swx; ball.wy = swy; ball.rest = srest;
+        impact = before;
+        continue;
+      }
+      if (impact > before) look = m.look || null;
     }
-    if (emit && impact > 8) emit('mover', impact);
+    if (emit && impact > 8) emit('mover', impact, look);
     return impact;
   }
 
@@ -657,17 +930,26 @@ class World {
     if (this.movers.length) this.collideMovers(ball, emit);
     const c = this._cell(ball.x, ball.y);
     if (!c) return;
-    let bump = 0, wall = 0, rock = 0;
+    let bump = 0, wall = 0, rock = 0, rs = null, ws = null;
+    let spring = 0;
     for (const b of c.bumps) {
       const v = hitCircle(ball, b.x, b.y, b.r, b.e);
-      if (b.e < 0.7) rock = Math.max(rock, v); else bump = Math.max(bump, v);
+      if (v > 0 && b.kick) {
+        // a springy toy bumper: it kicks the ball away harder than it came
+        const dx = ball.x - b.x, dy = ball.y - b.y, d = Math.hypot(dx, dy) || 1, k = b.kick * Math.min(1, 0.35 + v / 60);
+        ball.vx += dx / d * k; ball.vy += dy / d * k; ball.wx = ball.vx; ball.wy = ball.vy;
+        b.hit = this.t; spring = Math.max(spring, v + k);
+        continue;
+      }
+      if (b.e < 0.7) { if (v > rock) { rock = v; rs = b.snd; } } else bump = Math.max(bump, v);
     }
-    for (const k of c.caps) rock = Math.max(rock, hitCapsule(ball, k.ax, k.ay, k.bx, k.by, k.r, 0, k.e));
-    for (const s of c.segs) wall = Math.max(wall, hitSeg(ball, s));
+    if (emit && spring > 4) emit('spring', spring);
+    for (const k of c.caps) { const v = hitCapsule(ball, k.ax, k.ay, k.bx, k.by, k.r, 0, k.e); if (v > rock) { rock = v; rs = k.snd; } }
+    for (const s of c.segs) { const v = hitSeg(ball, s); if (v > wall) { wall = v; ws = s.snd; } }
     if (emit) {
       if (bump > 8) emit('bumper', bump);
-      if (rock > 8) emit('rock', rock);
-      if (wall > 8) emit('wall', wall);
+      if (rock > 8) emit('rock', rock, rs);
+      if (wall > 8) emit('wall', wall, ws);
     }
   }
 
@@ -694,6 +976,7 @@ class World {
     ball.time += dt;
     if (ball.spit > 0) ball.spit -= dt;
     const near = ball.spit > 0 ? null : this._nearCup(ball);
+    if (near && ball.fly) { ball.fly = false; ball.vz = ball.avz; ball.air = true; }
     if (near && !ball.inZone) {
       ball.inZone = true;
       ball.entry = Math.hypot(ball.vx, ball.vy);
@@ -735,15 +1018,24 @@ class World {
     if (emit) emit('spit', sp);
   }
 
+  // Waves never carry a ball into the sea. A ball a wave set rolling (not a putt) stops on the sand at the water's edge.
+  _washStop(ball) {
+    ball.x = ball.lastDry[0]; ball.y = ball.lastDry[1]; ball.z = PHYS.BALL_R;
+    ball.vx = ball.vy = ball.wx = ball.wy = ball.vz = 0; ball.air = false; ball.cupRef = null; ball.inZone = false;
+    return 'stop';
+  }
+
   _step2D(ball, dt, emit) {
+    if (ball.fly) return this._fly(ball, dt, emit);
     const S = this.surfaceAt(ball.x, ball.y, this._s);
-    if (S.water) { if (emit) emit('water'); return 'water'; }
+    if (S.water) { if (ball.wash && !S.hz) return this._washStop(ball); if (emit) emit(S.hz || 'water'); return 'water'; }
     if (S.kind !== ball.kind) {
       if (emit && ball.kind && S.kind !== ball.kind) emit('surface', S.kind);
       ball.kind = S.kind;
     }
     if (!S.water && S.kind !== 'sand') { ball.lastDry[0] = ball.x; ball.lastDry[1] = ball.y; }
     const belt = S.gvx !== 0 || S.gvy !== 0;
+    if (S.rake) this._rake(ball, S, dt);
     if (belt) { ball.vx -= S.gvx; ball.vy -= S.gvy; }
     rollDynamics(ball, S, dt);
     if (belt) { ball.vx += S.gvx; ball.vy += S.gvy; }
@@ -755,15 +1047,62 @@ class World {
         ball.vx = ball.wx = vx; ball.vy = ball.wy = vy;
       }
     }
+    if (this.hops && this.H && this._takeoff(ball)) return this._fly(ball, dt, emit);
+    const ox = ball.x, oy = ball.y;
     ball.x += ball.vx * dt;
     ball.y += ball.vy * dt;
     this._collideStatic(ball, emit);
+    // a moving part can squeeze a ball against a rail; never let it pop out of the course
+    if (this.movers.length && !pointInPoly(ball.x, ball.y, this.boundary)) { ball.x = ox; ball.y = oy; ball.vx *= -0.3; ball.vy *= -0.3; ball.wx = ball.vx; ball.wy = ball.vy; }
     if (this.portals.length) this._portals(ball, emit);
     if (belt) {
       ball.rest = 0;
       return ball.time > PHYS.MAX_ROLL_TIME ? this._restCheck(ball, S, dt) : null;
     }
     return this._restCheck(ball, S, dt);
+  }
+
+  // Does the ground fall away faster than gravity can pull the ball down after it? Then it takes off.
+  _takeoff(ball) {
+    const sp = Math.hypot(ball.vx, ball.vy);
+    if (sp < 25) return false;
+    const H = this.H, ux = ball.vx / sp, uy = ball.vy / sp, s = 4, tau = s / sp;
+    const h0 = bilerp(H, H.h, ball.x, ball.y);
+    const climb = ball.vx * bilerp(H, H.gx, ball.x, ball.y) + ball.vy * bilerp(H, H.gy, ball.x, ball.y);
+    const zb = h0 + climb * tau - 0.5 * this.g * tau * tau;
+    if (zb <= bilerp(H, H.h, ball.x + ux * s, ball.y + uy * s) + 0.03) return false;
+    ball.fly = true; ball.az = h0; ball.avz = climb;
+    return true;
+  }
+
+  // In the air: no friction, no slopes, no water or gaps until it lands. Rails and posts still stop it.
+  _fly(ball, dt, emit) {
+    const H = this.H, ox = ball.x, oy = ball.y;
+    ball.avz -= this.g * dt;
+    ball.x += ball.vx * dt; ball.y += ball.vy * dt; ball.az += ball.avz * dt;
+    ball.rest = 0;
+    this._collideStatic(ball, emit);
+    if (this.movers.length && !pointInPoly(ball.x, ball.y, this.boundary)) { ball.x = ox; ball.y = oy; ball.vx *= -0.3; ball.vy *= -0.3; }
+    const h = bilerp(H, H.h, ball.x, ball.y);
+    if (ball.az <= h) {
+      const gx = bilerp(H, H.gx, ball.x, ball.y), gy = bilerp(H, H.gy, ball.x, ball.y), nl = Math.sqrt(gx * gx + gy * gy + 1);
+      const nx = -gx / nl, ny = -gy / nl, nz = 1 / nl;
+      const vn = ball.vx * nx + ball.vy * ny + ball.avz * nz;
+      ball.az = h;
+      if (vn < 0) {
+        const j = -(1 + PHYS.GROUND_E) * vn;
+        ball.vx += j * nx; ball.vy += j * ny; ball.avz += j * nz;
+        if (emit && -vn > 6) emit('land', -vn);
+        if (-vn * PHYS.GROUND_E < 8) {
+          const v2 = ball.vx * nx + ball.vy * ny + ball.avz * nz;
+          ball.vx -= v2 * nx; ball.vy -= v2 * ny;
+          ball.fly = false;
+        }
+      } else ball.fly = false;
+    }
+    ball.z = PHYS.BALL_R + (ball.fly ? Math.max(0, ball.az - h) : 0);
+    if (ball.time > PHYS.MAX_ROLL_TIME) { ball.fly = false; ball.z = PHYS.BALL_R; ball.vx = ball.vy = ball.wx = ball.wy = 0; return 'stop'; }
+    return null;
   }
 
   // Rim contact: the lip is a circle of radius CUP_R at ground level (z = 0).
@@ -778,13 +1117,13 @@ class World {
   }
 
   _step3D(ball, h, emit, cup) {
-    const R = PHYS.CUP_R, r = PHYS.BALL_R, g = PHYS.G;
+    const R = PHYS.CUP_R, r = PHYS.BALL_R, g = this.g;
     let dx = ball.x - cup.x, dy = ball.y - cup.y, d = Math.hypot(dx, dy);
     const S = this.surfaceAt(ball.x, ball.y, this._s);
     const onGround = d >= R && ball.z <= r + 1e-4 && ball.vz <= 1e-6;
 
     if (onGround) {
-      if (S.water) { if (emit) emit('water'); return 'water'; }
+      if (S.water) { if (ball.wash && !S.hz) return this._washStop(ball); if (emit) emit(S.hz || 'water'); return 'water'; }
       ball.z = r;
       ball.vz = 0;
       rollDynamics(ball, S, h);
@@ -887,13 +1226,61 @@ class World {
     return null;
   }
 
-  // While the ball rests, only moving parts can disturb it. Returns true if it got knocked.
+  /*
+   * Raked gravel: the grooves steer a rolling ball round to run along them, and
+   * rolling across them costs more. theta is the angle between the ball's path and the grooves.
+   */
+  _rake(ball, S, dt) {
+    const z = S.rake, sp = Math.hypot(ball.vx, ball.vy);
+    if (sp < 1.5) return;
+    let gx = z.rx, gy = z.ry;
+    if (z.rc) { const dx = ball.x - z.rc.x, dy = ball.y - z.rc.y, d = Math.hypot(dx, dy) || 1; gx = -dy / d; gy = dx / d; }
+    const c = (ball.vx * gx + ball.vy * gy) / sp, s = (gx * ball.vy - gy * ball.vx) / sp;
+    S.roll *= 1 + 1.3 * s * s;
+    const slip = Math.hypot(ball.vx - ball.wx, ball.vy - ball.wy);
+    if (slip > 1) return;
+    // turn towards the nearest groove line (theta to 0 or pi); slow balls follow the grooves more
+    const k = z.steer * clamp(220 / (sp + 60), 0.35, 1.6);
+    const om = clamp(-k * s * c * dt, -0.05, 0.05), co = Math.cos(om), so = Math.sin(om);
+    const vx = ball.vx * co - ball.vy * so, vy = ball.vx * so + ball.vy * co;
+    ball.vx = ball.wx = vx; ball.vy = ball.wy = vy;
+  }
+
+  // While the ball rests, only moving parts and steam vents can disturb it. Returns true if it got knocked.
   idle(ball, dt, emit) {
+    ball.wash = false;
+    // a surge (or the tide) coming in never covers a resting ball: its front pushes the ball ahead of it, no stroke
+    for (const z of this.tides) {
+      const b = z.band;
+      if (ball.x < b.x0 || ball.x > b.x1) continue;
+      const hw = World.tideHalf(b, this.t);
+      if (hw <= 0) continue;
+      const yc = World.tideY(b, ball.x), d = ball.y - yc, need = hw + PHYS.BALL_R;
+      if (Math.abs(d) >= need) continue;
+      const s = d >= 0 ? 1 : -1;
+      push: for (const side of [s, -s]) for (const extra of [0, 3, 7, 12, 20, 30]) {
+        const ny = yc + side * (need + extra);
+        if (this.isOpen(ball.x, ny, PHYS.BALL_R * 0.5)) { ball.y = ny; ball.vx = ball.vy = ball.wx = ball.wy = 0; break push; }
+      }
+    }
+    for (const z of this.surfs) {
+      // only a wave coming in moves a resting ball; the backwash only acts on a ball that is still rolling
+      if (!World.inZone(z, ball.x, ball.y) || World.surfState(z, this.t).f <= 0) continue;
+      const S = this.surfaceAt(ball.x, ball.y, this._s);
+      if (S.kind === 'surf' && Math.hypot(S.ax, S.ay) * 5 / 7 > S.roll) { ball.time = 0; ball.rest = 0; ball.wash = true; this.knock = 'wave'; if (emit) emit('wash'); return true; }
+    }
+    for (const z of this.vents) {
+      if (!World.inZone(z, ball.x, ball.y) || World.ventPower(z, this.t) <= 0) continue;
+      const S = this.surfaceAt(ball.x, ball.y, this._s);
+      if (Math.hypot(S.ax, S.ay) * 5 / 7 > S.roll) { ball.time = 0; ball.rest = 0; this.knock = 'vent'; if (emit) emit('vent'); return true; }
+    }
     if (!this.movers.length) return false;
+    const ox = ball.x, oy = ball.y;
     if (this.collideMovers(ball, emit) > 0) {
       const c = this._cell(ball.x, ball.y);
       if (c) for (const s of c.segs) hitSeg(ball, s);
-      if (Math.hypot(ball.vx, ball.vy) > PHYS.STOP_SPEED) { ball.time = 0; return true; }
+      if (!pointInPoly(ball.x, ball.y, this.boundary)) { ball.x = ox; ball.y = oy; ball.vx = ball.vy = ball.wx = ball.wy = 0; return false; }
+      if (Math.hypot(ball.vx, ball.vy) > PHYS.STOP_SPEED) { ball.time = 0; this.knock = 'mover'; return true; }
     }
     return false;
   }
@@ -904,16 +1291,22 @@ class World {
       for (let k = 0; k < (p.oneWay ? 1 : 2); k++) {
         const from = k ? p.b : p.a, to = k ? p.a : p.b;
         if (ball.lock === from) continue;
-        if (Math.hypot(ball.x - from.x, ball.y - from.y) < PHYS.PORTAL_R * 0.7) {
+        if (Math.hypot(ball.x - from.x, ball.y - from.y) < (k ? PHYS.PORTAL_R * 0.7 : p.rIn)) {
           ball.x = to.x;
           ball.y = to.y;
           ball.lock = to;
           if (p.dir != null) {
-            const sp = Math.max(30, Math.hypot(ball.vx, ball.vy) * p.keep);
+            // a cannon always fires at the same speed, whatever speed the ball came in at
+            const sp = p.speed || Math.max(30, Math.hypot(ball.vx, ball.vy) * p.keep);
             ball.vx = ball.wx = Math.cos(p.dir) * sp;
             ball.vy = ball.wy = Math.sin(p.dir) * sp;
           }
-          if (emit) emit('portal');
+          if (p.loft && this.H) {
+            // fired up into the air: it flies over whatever is below and lands further on
+            ball.fly = true; ball.az = bilerp(this.H, this.H.h, ball.x, ball.y) + 1; ball.avz = p.loft;
+          }
+          p.fired = this.t;
+          if (emit) emit(p.look === 'cannon' ? 'cannon' : 'portal');
           return;
         }
       }
@@ -973,5 +1366,5 @@ function simulatePutt(world, x, y, angle, power, t0, opts = {}) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { PHYS, World, shotSpeed, flatRoll, powerFor, pointInPoly, polyBBox, rectPoly, rollDynamics, contact, hitSeg, hitCircle, hitCapsule, hitBox, collideBalls, heightAt, bilerp, hash01, simulatePutt, clamp };
+  module.exports = { PHYS, World, shotSpeed, flatRoll, powerFor, pointInPoly, polyBBox, rectPoly, rollDynamics, contact, hitSeg, hitCircle, hitCircleV, hitCapsule, hitBox, collideBalls, heightAt, bilerp, hash01, simulatePutt, clamp };
 }

@@ -1,0 +1,63 @@
+/* Winter Village: easy mini golf through a snowy village. Ice that keeps your speed, soft snow, snowbanks, snowmen, sleds and a carousel. Easy. */
+MG.addPack({ id: 'winter', name: 'Winter Village', theme: 'winter', difficulty: 'Easy', kindLabel: 'mini golf', blurb: 'Ice, snow, sleds and a carousel', holes: [
+  { name: 'First Snow', par: 2, kind: 'mini', hint: 'Fresh snow on the left half slows the ball right down. Keep to the right.',
+    lane: { pts: [[0, 580], [0, 40]], w: 112 }, tee: [0, 540], cup: [0, 92],
+    zones: [{ type: 'snow', blob: [-40, 320, 46, 110, 0, 0.12, 71] }],
+    posts: [[34, 200, 8]],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.3, scale: 140, seed: 71 }] },
+
+  { name: 'Frozen Pond', par: 2, kind: 'mini', hint: 'The pond is frozen. Ice keeps all your speed, so putt softer than you think.',
+    lane: { pts: [[0, 660], [0, 40]], w: 132 }, tee: [0, 620], cup: [0, 96],
+    zones: [{ type: 'ice', blob: [0, 330, 62, 120, 0, 0.12, 72] }],
+    walls: [{ rect: [-66, 30, 132, 24, 10], look: 'snow' }],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.3 }, { f: 'noise', amp: 0.3, scale: 140, seed: 72 }] },
+
+  { name: 'Snowman Alley', par: 3, kind: 'mini', hint: 'Three snowmen stand in the way. Find the line between them.',
+    lane: { pts: [[0, 760], [10, 400], [0, 40]], w: 128 }, tee: [0, 720], cup: [-10, 96],
+    posts: [[-30, 520, 9], [34, 400, 9], [-24, 270, 9]],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.4, scale: 150, seed: 73 }] },
+
+  { name: 'Snowbank Bend', par: 2, kind: 'mini', hint: 'A soft snowbank fills the corner. It swallows a bank shot, so play round it.',
+    lane: { pts: [[0, 470], [0, 150], [60, 80], [250, 80]], w: 110 }, tee: [0, 430], cup: [216, 80],
+    walls: [{ blob: [-6, 60, 40, 40, 0, 0.2, 74], look: 'snow' }],
+    terrain: [{ f: 'tilt', down: 0, grade: 0.3 }, { f: 'noise', amp: 0.3, scale: 140, seed: 74 }] },
+
+  { name: 'Village Lane', par: 3, kind: 'mini', hint: 'A long lane between the houses. Snow drifts sit in both bends and a sled crosses near the end.',
+    lane: { pts: [[0, 1100], [0, 860], [-90, 660], [-90, 480], [20, 300], [20, 40]], w: 116 }, tee: [0, 1060], cup: [20, 100],
+    zones: [{ type: 'snow', blob: [-120, 760, 50, 50, 0, 0.15, 75] }, { type: 'snow', blob: [40, 400, 50, 46, 0, 0.15, 76] }],
+    movers: [{ type: 'slider', look: 'sled', x: 20, y: 220, w: 34, h: 16, dx: 70, dy: 0, period: 5 }],
+    logs: [{ a: [-150, 560], b: [-110, 560], r: 5 }],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.4, scale: 150, seed: 75 }],
+    decor: { houses: 3 } },
+
+  { name: 'Sled Run', par: 2, kind: 'mini', hint: 'Two sleds slide across, each at its own pace. Watch both, then go.',
+    lane: { pts: [[0, 900], [0, 40]], w: 130 }, tee: [0, 860], cup: [0, 100],
+    movers: [{ type: 'slider', look: 'sled', x: 0, y: 580, w: 34, h: 16, dx: 72, dy: 0, period: 4 },
+      { type: 'slider', look: 'sled', x: 0, y: 330, w: 34, h: 16, dx: -72, dy: 0, period: 5.5, phase: 1 }],
+    zones: [{ type: 'ice', rect: [-66, 420, 132, 60] }],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.3 }, { f: 'noise', amp: 0.3, scale: 150, seed: 76 }] },
+
+  { name: 'Carousel', par: 3, kind: 'mini', hint: 'The carousel turns in the village square. Slip between its arms.',
+    boundary: { poly: [[-60, 980], [60, 980], [60, 640], [170, 560], [170, 360], [60, 280], [60, 40], [-60, 40], [-60, 280], [-170, 360], [-170, 560], [-60, 640]] },
+    tee: [0, 940], cup: [0, 100],
+    movers: [{ type: 'spinner', look: 'carousel', x: 0, y: 460, len: 88, width: 6, arms: 4, speed: 0.7, hub: 16 }],
+    zones: [{ type: 'ice', blob: [0, 460, 150, 160, 0, 0.05, 77] }],
+    posts: [[-120, 380, 8], [120, 540, 8]],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.3 }, { f: 'noise', amp: 0.3, scale: 150, seed: 77 }],
+    decor: { houses: 2 } },
+
+  { name: 'Ice Rink', par: 3, kind: 'mini', hint: 'The whole rink is ice except the patch round the hole. Use the snowbanks to slow down.',
+    boundary: { blob: [0, 330, 160, 300, 0, 0.02, 78] }, tee: [0, 590], cup: [0, 110],
+    zones: [{ type: 'ice', blob: [0, 330, 170, 310, 0, 0.02, 78] }, { type: 'carpet', blob: [0, 112, 60, 48, 0, 0.06, 79] }],
+    walls: [{ blob: [-80, 320, 30, 26, 0, 0.2, 80], look: 'snow' }, { blob: [80, 320, 30, 26, 0, 0.2, 81], look: 'snow' }, { blob: [0, 230, 26, 20, 0, 0.2, 82], look: 'snow' }],
+    terrain: [{ f: 'noise', amp: 0.2, scale: 150, seed: 78 }] },
+
+  { name: 'Village Square', par: 3, kind: 'mini', hint: 'Over the ice, past the sled, round the carousel and in. Speed control on the ice is everything.',
+    lane: { pts: [[0, 1260], [0, 900], [60, 700], [60, 520], [0, 320], [0, 40]], w: 150 }, tee: [0, 1220], cup: [0, 100],
+    zones: [{ type: 'ice', rect: [-74, 940, 148, 150] }, { type: 'snow', blob: [110, 640, 40, 60, 0, 0.15, 83] }],
+    movers: [{ type: 'slider', look: 'sled', x: 30, y: 840, w: 34, h: 16, dx: 80, dy: 0, period: 4.5 },
+      { type: 'spinner', look: 'carousel', x: 20, y: 400, len: 60, width: 6, arms: 4, speed: -0.6, hub: 14 }],
+    posts: [[-50, 560, 9]], walls: [{ rect: [-76, 30, 152, 20, 8], look: 'snow' }],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.4, scale: 160, seed: 84 }],
+    decor: { houses: 3 } },
+]});

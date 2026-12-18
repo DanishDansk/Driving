@@ -12,6 +12,10 @@
   const { html, raw, IC } = MG;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const DT = PHYS.DT;
+  // what a moving part sounds like when it hits the ball, by its look
+  const MOVER_SND = { ducks: 'duck', shoji: 'paper', sled: 'wood', bamboo: 'bamboo', carousel: 'carousel',
+    ghost: 'ghost', drone: 'drone', rover: 'metal', airlock: 'metal', fan: 'metal', crab: 'crab', cart: 'metal',
+    dragon: 'dragon', canoe: 'canoe', boulder: 'boulder', stonedoor: 'stone', skyrock: 'rock', train: 'train', jelly: 'jelly' };
 
   const CURSES = {
     lag: { name: 'Lag ball', kind: 'Ball', text: 'Always a beat behind you. The aim line trails your finger by half a second, and the putt goes where the line is when you let go.' },
@@ -71,8 +75,9 @@
     leave() { this.done = true; this._unbind(); this.app.audio.roll(0); }
 
     _pads(read) {
-      const wide = this.app.wide;
-      return { top: (read ? 150 : 66) + this.app.safeTop, bottom: (read ? 190 : 140) + this.app.safeBottom, side: 16, right: wide ? this.app.sideW : 0 };
+      const app = this.app, wide = app.wide;
+      if (app.land) return { top: (read ? 110 : 52) + app.safeTop, bottom: (read ? 96 : 14) + app.safeBottom, side: 16, right: read ? 0 : app.landW };
+      return { top: (read ? 150 : 66) + app.safeTop, bottom: (read ? 190 : 140) + app.safeBottom, side: 16, right: wide ? app.sideW : 0 };
     }
 
     toRead() {
@@ -114,9 +119,56 @@
       if (this.phase === 'aim' && this.shotClock) this._shotClock(dt);
       if (this.lagPending && performance.now() >= this.lagPending.at) { const p = this.lagPending; this.lagPending = null; this._launch(p.angle, p.power); }
       if (this.phase === 'aim') this._updateAimLag(now);
+      this._vents();
+      this._waves();
+      this._gusts();
       this.R.step(dt, this.phase === 'roll' ? 4.5 : 5);
       this.R.draw(this._scene(now));
       this._hudTick();
+    }
+
+    // each puff of a steam vent hisses: you can time it by ear
+    _vents() {
+      const w = this.world, b = this.ball;
+      if (!w.vents || !w.vents.length) return;
+      for (const z of w.vents) {
+        const on = World.ventPower(z, w.t) > 0;
+        if (on && !z._hiss) {
+          const c = z.circle, d = Math.hypot(c.x - b.x, c.y - b.y);
+          this.app.audio.steam(clamp(0.85 - d / 1100, 0.2, 0.7), clamp((c.x - b.x) / 500, -0.7, 0.7));
+        }
+        z._hiss = on;
+      }
+    }
+
+    // each gust of wind, or each spurt of a temple water jet, can be heard as it starts
+    _gusts() {
+      const w = this.world, b = this.ball;
+      if (!w.gusts || !w.gusts.length) return;
+      for (const z of w.gusts) {
+        const on = World.gustPower(z, w.t) > 0;
+        if (on && !z._blow) {
+          const c = z.mid || (z.mid = { x: (z.bbox.minx + z.bbox.maxx) / 2, y: (z.bbox.miny + z.bbox.maxy) / 2 });
+          const d = Math.hypot(c.x - b.x, c.y - b.y);
+          this.app.audio.gust(z.look === 'jet' ? 'jet' : 'wind', clamp(0.75 - d / 1300, 0.15, 0.6), clamp((c.x - b.x) / 600, -0.7, 0.7));
+        }
+        z._blow = on;
+      }
+    }
+
+    // each wave on the beach can be heard rolling in, nearer ones louder
+    _waves() {
+      const w = this.world, b = this.ball;
+      if (!w.surfs || !w.surfs.length) return;
+      for (const z of w.surfs) {
+        const up = World.surfState(z, w.t).f > 0;
+        if (up && !z._wash) {
+          const c = z.mid || (z.mid = { x: (z.bbox.minx + z.bbox.maxx) / 2, y: (z.bbox.miny + z.bbox.maxy) / 2 });
+          const d = Math.hypot(c.x - b.x, c.y - b.y);
+          this.app.audio.wave(clamp(0.6 - d / 1600, 0.12, 0.5), clamp((c.x - b.x) / 600, -0.7, 0.7));
+        }
+        z._wash = up;
+      }
     }
 
     _scene(now) {
@@ -174,7 +226,7 @@
         const key = angle.toFixed(4) + power.toFixed(3) + this.ball.x.toFixed(1);
         if (key !== this._gkey) {
           this._gkey = key;
-          const len = Math.min(flatRoll(power, this.world.stimp), 900);
+          const len = Math.min(flatRoll(power, this.world.stimp, 1, this.world.g), 900);
           this._guide = this.world.preview(this.ball.x, this.ball.y, angle, shotSpeed(power), len, 1).pts;
         }
         A.guide = this._guide;
@@ -221,15 +273,16 @@
     _down(e) {
       this.app.audio.unlock();
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this._tap = this.pointers.size === 1 ? { t: performance.now(), x: e.clientX, y: e.clientY, moved: false } : null;
       if (this.pointers.size >= 2) {
         // two fingers: look around
         if (this.aim) this.aim.active = false;
         this.aim = null;
         this._pinch = this._pinchState();
-        this.manualCam = true;
+        this._setManual(true);
         return;
       }
-      if (e.button === 1 || e.button === 2) { this._pan = { x: e.clientX, y: e.clientY }; this.manualCam = true; return; }
+      if (e.button === 1 || e.button === 2) { this._pan = { x: e.clientX, y: e.clientY }; this._setManual(true); return; }
       if (this.phase !== 'aim' || this.lagPending) return;
       try { this.R.cv.setPointerCapture(e.pointerId); } catch (_) {}
       this.keyAim.on = false;
@@ -240,6 +293,7 @@
     _move(e) {
       if (!this.pointers.has(e.pointerId)) return;
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this._tap && Math.hypot(e.clientX - this._tap.x, e.clientY - this._tap.y) > 12) this._tap.moved = true;
       if (this._pinch && this.pointers.size >= 2) {
         const p = this._pinchState(), q = this._pinch, R = this.R;
         const k = p.d / q.d;
@@ -269,6 +323,8 @@
 
     _up(e) {
       this.pointers.delete(e.pointerId);
+      const tap = this._tap; this._tap = null;
+      if (tap && !tap.moved && e.type === 'pointerup' && performance.now() - tap.t < 300) this._tapped(e.clientX, e.clientY);
       if (this._pinch) { if (this.pointers.size < 2) this._pinch = null; return; }
       if (this._pan) { this._pan = null; return; }
       const a = this.aim;
@@ -296,7 +352,7 @@
       const [nx, ny] = R.s2w(e.clientX, e.clientY);
       R.cam.x += wx - nx; R.cam.y += wy - ny;
       R.goal = { ...R.cam };
-      this.manualCam = true;
+      this._setManual(true);
     }
 
     _key(e) {
@@ -305,7 +361,10 @@
       const k = e.key;
       if (k === 'r' || k === 'R') { this.showRead = !this.showRead; this._ui(); return; }
       if (k === 'Escape') { this.app.pauseMenu(); return; }
-      if (k === 'c' || k === 'C') { this.manualCam = false; this._frameAim(); return; }
+      if (k === 'c' || k === 'C') { this.backToBall(); return; }
+      if (k === '+' || k === '=') { this.zoomBy(1.4); return; }
+      if (k === '-' || k === '_') { this.zoomBy(1 / 1.4); return; }
+      if (k === 'f' || k === 'F') { this.wholeHole(); return; }
       if (this.phase !== 'aim' || this.lagPending) return;
       const fine = e.shiftKey ? 0.25 : 1.5;
       if (k === 'ArrowLeft' || k === 'ArrowRight') {
@@ -362,7 +421,7 @@
       this.path = [[Math.round(this.ball.x * 2), Math.round(this.ball.y * 2)]];
       this.simT = 0; this.acc = 0; this.slow = 0; this.slowUsed = false; this.pace = null;
       this.phase = 'roll';
-      this.manualCam = false;
+      this._setManual(false);
       this.app.audio.putt(power);
       this.R.addFx('tap', this.ball.x, this.ball.y, { dur: 500 });
       this._ui();
@@ -375,7 +434,7 @@
       if (this.slow > 0) { rate = 0.32; this.slow -= dt; }
       this.acc += dt * rate;
       let res = null, steps = 0;
-      const emit = (ev, v) => this._event(ev, v);
+      const emit = (ev, v, x) => this._event(ev, v, x);
       while (this.acc >= DT && steps < 60) {
         this.acc -= DT; steps++;
         w.advance(DT);
@@ -405,19 +464,30 @@
       if (res) this._resolve(res);
     }
 
-    _event(ev, v) {
+    _event(ev, v, x) {
       const A = this.app.audio, b = this.ball;
       switch (ev) {
-        case 'wall': A.hit(this.cfg.railSound || 'rail', v); break;
+        case 'wall': A.hit(x || this.cfg.railSound || 'rail', v); break;
         case 'bumper': A.hit('post', v); break;
-        case 'rock': A.hit('rock', v); break;
-        case 'mover': A.hit('wood', v); break;
+        case 'rock': A.hit(x || 'rock', v); break;
+        case 'mover': A.hit(MOVER_SND[x] || 'wood', v); break;
+        case 'lava': this.hazard = 'lava'; A.lava(); this.R.addFx('lava', b.x, b.y, { dur: 1300 }); break;
+        case 'gap': this.hazard = 'gap'; A.fall(); this.R.addFx('fall', b.x, b.y, { dur: 1100 }); break;
+        case 'vent': A.steam(0.8); break;
         case 'lip': A.hit('rim', v); if (this.pace && !this.pace.rim) this.pace.rim = true; break;
         case 'cup': A.cup(); break;
-        case 'water': A.splash(); this.R.addFx('splash', b.x, b.y, { dur: 1100 }); break;
-        case 'surface': if (v === 'sand') { A.sand(); this.R.addFx('puff', b.x, b.y, { dur: 700 }); } break;
-        case 'land': A.hit('land', v); break;
+        case 'water': this.hazard = 'water'; A.splash(); this.R.addFx('splash', b.x, b.y, { dur: 1100 }); break;
+        case 'surface':
+          if (v === 'sand') { A.sand(); this.R.addFx('puff', b.x, b.y, { dur: 700 }); }
+          else if (v === 'snow' || v === 'ash') A.soft(v);
+          else if (v === 'dust') { A.soft('ash'); this.R.addFx('puff', b.x, b.y, { dur: 700, dust: true }); }
+          else if (v === 'flow' || v === 'puddle' || v === 'surf') A.plip();
+          else if (v === 'leaves') A.leaves();
+          break;
+        case 'land': A.hit(this.world.g < PHYS.G * 0.6 ? 'dust' : 'land', v); break;
         case 'portal': A.pipe(); break;
+        case 'cannon': A.cannon(); break;
+        case 'spring': A.spring(v); break;
         case 'spit': A.spit(); this.R.addFx('spit', b.x, b.y, { dur: 700 }); break;
       }
     }
@@ -425,11 +495,12 @@
     _knocked() {
       // a moving part shoved the resting ball: it rolls without a stroke
       this.before = null;
-      this.shot = { from: [this.ball.x, this.ball.y], angle: Math.atan2(this.ball.vy, this.ball.vx), power: 0, t0: this.world.t, stroke: this.strokes, nudge: true };
+      this.shot = { from: [this.ball.x, this.ball.y], angle: Math.atan2(this.ball.vy, this.ball.vx), power: 0, t0: this.world.t, stroke: this.strokes, nudge: true, by: this.world.knock || 'mover' };
       this.trail = [[this.ball.x, this.ball.y]];
       this.path = [[Math.round(this.ball.x * 2), Math.round(this.ball.y * 2)]];
       this.simT = 0; this.acc = 0; this.slowUsed = true; this.pace = null; this.echo = null;
       this.phase = 'roll';
+      if (this.shot.by === 'wave') this.app.audio.wave(0.7);
       this._ui();
     }
 
@@ -488,11 +559,12 @@
         this.phase = 'picked';
         this._ui();
         this.app.audio.ui('back');
-        setTimeout(() => !this.done && this._finish({ strokes: cfg.strokeLimit, picked: true, bonus: 0 }), 1800);
+        this.pending = { strokes: cfg.strokeLimit, picked: true, bonus: 0 };
+        setTimeout(() => !this.done && this._finish(this.pending), 1800);
         return;
       }
       this.phase = 'aim';
-      this.manualCam = false;
+      this._setManual(false);
       this.shotLeft = this.shotClock;
       this._frameAim();
       this._ui();
@@ -523,13 +595,15 @@
         }, wait);
         return;
       }
-      setTimeout(() => !this.done && this._finish({ strokes: this.strokes, picked: false, bonus, longest: dist }), wait);
+      this.pending = { strokes: this.strokes, picked: false, bonus, longest: dist };   // counts even if the player quits during the card
+      setTimeout(() => !this.done && this._finish(this.pending), wait);
     }
 
     _finish(r) {
-      if (this.done) return;
+      if (this.done || !r) return;
       this._unbind();
       this.phase = 'done';
+      this.pending = null;
       if (this.cfg.onDone) this.cfg.onDone(r, this);
     }
 
@@ -562,8 +636,43 @@
     /* ---------- camera ---------- */
     _view() {
       const app = this.app, R = this.R;
-      const top = 56 + app.safeTop, bottom = 130 + app.safeBottom, right = app.wide ? app.sideW : 0;
+      const top = (app.land ? 44 : 56) + app.safeTop, bottom = (app.land ? 0 : 130) + app.safeBottom;
+      const right = app.wide ? app.sideW : app.land ? app.landW : 0;
       return { top, bottom, right, w: R.w - right, h: R.h - top - bottom };
+    }
+
+    /* ---------- zoom: buttons, double-tap, keys ---------- */
+    _zoomLimits() { return [Math.min(0.25, this.R.fitScale(this._pads(false)) * 0.9), 8]; }
+    _setManual(on) {
+      if (this.manualCam === on) return;
+      this.manualCam = on;
+      if (this.app.camUI) this.app.camUI(this);
+    }
+    zoomBy(k, sx, sy) {
+      const R = this.R, V = this._view(), g = R.goal || R.cam;
+      if (sx == null) { sx = (R.w - V.right) / 2; sy = V.top + V.h / 2; }
+      const [lo, hi] = this._zoomLimits(), s = clamp(g.s * k, lo, hi);
+      const wx = (sx - R.w / 2) / g.s + g.x, wy = (sy - R.h / 2) / g.s + g.y;
+      R.goal = { x: wx - (sx - R.w / 2) / s, y: wy - (sy - R.h / 2) / s, s };
+      this._setManual(true);
+    }
+    wholeHole() {
+      this.R.fitHole(this._pads(false));
+      this._setManual(true);
+    }
+    backToBall() {
+      this._setManual(false);
+      if (this.phase === 'aim' || this.phase === 'lagwait') this._frameAim();
+      else if (this.phase === 'read') this.R.fitHole(this._pads(true));
+    }
+    _tapped(x, y) {
+      const now = performance.now(), last = this._lastTap;
+      if (last && now - last.t < 330 && Math.hypot(x - last.x, y - last.y) < 36) {
+        this._lastTap = null;
+        if (this.manualCam) this.backToBall(); else this.zoomBy(2, x, y);
+        return;
+      }
+      this._lastTap = { t: now, x, y };
     }
     _frameAim(instant) {
       if (this.manualCam) return;
@@ -603,38 +712,84 @@
 
     distToCup() { return Math.hypot(this.world.cup.x - this.ball.x, this.world.cup.y - this.ball.y); }
 
-    // Timing strip: when would the ball reach the moving part at this power, and is there a gap then?
+    // Timing strip: when would the ball reach the moving part (or the wind, or a serpent's jet) at this power, and is there a gap then?
     timing(angle, power) {
-      const w = this.world, L = this.L;
-      if (!L.movers.length || !this.cfg.timingStrip) return null;
+      const w = this.world, L = this.L, gusts = [...(w.gusts || []), ...w.zones.filter(z => z.sway)];
+      if ((!L.movers.length && !gusts.length) || !this.cfg.timingStrip) return null;
       const key = angle.toFixed(3) + power.toFixed(3);
       if (this._tkey === key) return this._tval;
       this._tkey = key;
       const saveT = w.t, movers = w.movers, cup = { x: w.cup.x, y: w.cup.y };
       w.movers = [];
+      for (const z of gusts) { if (z.gust) { z._push = z.gust.push; z.gust.push = 0; } else { z._push = z.sway.grade; z.sway.grade = 0; } }     // follow the line the ball takes in the calm, on a level deck
       const ball = w.makeBall(this.ball.x, this.ball.y);
       w.launch(ball, angle, shotSpeed(power));
       let hit = null;
-      const target = movers.map(m => ({ m, r: (m.type === 'spinner' ? m.len : m.type === 'blade' ? m.mouth / 2 + 6 : Math.max(m.w, m.h) / 2 + Math.hypot(m.dx, m.dy)) + 4 }));
-      for (let i = 0, t = 0; i < 240 * 10 && !hit; i++, t += DT) {
-        const r = w.step(ball, DT, null);
-        for (const { m, r: rr } of target) if (Math.hypot(ball.x - m.x, ball.y - m.y) < rr) { hit = { m, t, x: ball.x, y: ball.y }; break; }
-        if (r) break;
-      }
-      w.movers = movers; w.t = saveT; w.cup.x = cup.x; w.cup.y = cup.y;
-      if (!hit) { this._tval = null; return null; }
-      const m = hit.m, now = this.clock();
-      const period = m.type === 'spinner' ? 2 * Math.PI / (m.arms * Math.abs(m.speed)) : m.type === 'blade' ? 2 * Math.PI / (m.arms * Math.abs(m.speed)) : m.period;
-      const open = tt => {
-        if (m.type === 'spinner') {
-          const a0 = World.spinnerAngle(m, tt), pa = Math.atan2(hit.y - m.y, hit.x - m.x);
-          for (let k = 0; k < m.arms; k++) { let d = (a0 + k * 2 * Math.PI / m.arms - pa) % (2 * Math.PI); if (d < -Math.PI) d += 2 * Math.PI; if (d > Math.PI) d -= 2 * Math.PI; if (Math.abs(d) < 0.42) return false; }
-          return true;
+      // where each moving part can ever be: the ball is "there" once it rolls into that space
+      const BR = PHYS.BALL_R;
+      const near = movers.map(m => {
+        if (m.type === 'spinner' || m.type === 'blade') { const r = (m.type === 'spinner' ? m.len : m.mouth / 2 + 6) + 4; return (x, y) => Math.hypot(x - m.x, y - m.y) < r; }
+        if (m.type === 'drift') {
+          const pts = []; for (let k = 0; k < 48; k++) { const q = World.driftState(m, k / 48 * m.period); pts.push([q.x, q.y]); }
+          const r = m.r + BR + 2; return (x, y) => pts.some(([px, py]) => Math.hypot(x - px, y - py) < r);
         }
-        if (m.type === 'blade') return !World.bladeState(m, tt).on;
-        const s = World.sliderState(m, tt);
-        return Math.abs(hit.x - s.x) > m.w / 2 + 3 || Math.abs(hit.y - s.y) > m.h / 2 + 3;
-      };
+        if (m.type === 'train') {
+          const pts = []; for (let k = 0; k < 64; k++) { const a = k / 64 * 2 * Math.PI; pts.push([m.x + m.rx * Math.cos(a), m.y + m.ry * Math.sin(a)]); }
+          const r = m.r * 1.6 + BR + 2; return (x, y) => pts.some(([px, py]) => Math.hypot(x - px, y - py) < r);
+        }
+        return (x, y) => Math.abs(x - m.x) < m.w / 2 + Math.abs(m.dx) + BR + 1 && Math.abs(y - m.y) < m.h / 2 + Math.abs(m.dy) + BR + 1;
+      });
+      const inG = gusts.map(() => null);
+      let done = false;
+      for (let i = 0, t = 0; i < 240 * 10 && !done; i++, t += DT) {
+        const r = w.step(ball, DT, null);
+        if (!hit) { for (let k = 0; k < movers.length; k++) if (near[k](ball.x, ball.y)) { hit = { m: movers[k], k, t, x: ball.x, y: ball.y, path: [] }; break; } }
+        if (hit && hit.inside !== false) {
+          if (near[hit.k](ball.x, ball.y)) { if (i % 3 === 0) hit.path.push([t - hit.t, ball.x, ball.y]); } else hit.inside = false;
+        }
+        gusts.forEach((z, k) => { if (World.inZone(z, ball.x, ball.y, t)) { if (!inG[k]) inG[k] = { z, t0: t, t1: t }; else inG[k].t1 = t; } });
+        if (r || (hit && hit.inside === false && !inG.some(g => g && g.t1 >= t - DT))) done = true;
+      }
+      for (const z of gusts) { if (z.gust) z.gust.push = z._push; else z.sway.grade = z._push; }
+      w.movers = movers; w.t = saveT; w.cup.x = cup.x; w.cup.y = cup.y;
+      // the first thing in the way: a moving part, or a gust the ball rolls through
+      const g = inG.filter(Boolean).sort((a, b) => a.t0 - b.t0)[0];
+      if (!hit && !g) { this._tval = null; return null; }
+      const now = this.clock();
+      let period, open, arrive, kind = 'part';
+      if (g && (!hit || g.t0 < hit.t)) {
+        const z = g.z, cross = g.t1 - g.t0;
+        arrive = g.t0;
+        if (z.sway) {
+          // a rocking deck: "open" while it is nearly level for the whole crossing
+          period = z.sway.period; kind = 'deck';
+          open = tt => Math.abs(World.swayTilt(z, tt)) < 0.4 && Math.abs(World.swayTilt(z, tt + cross * 0.5)) < 0.4;
+          var lean = tt => World.swayTilt(z, tt + cross * 0.3), dz = z;
+        } else {
+          period = z.gust.period; kind = z.look === 'jet' ? 'jet' : 'gust';
+          open = tt => World.gustPower(z, tt) < 0.05 && World.gustPower(z, tt + cross * 0.5) < 0.05 && World.gustPower(z, tt + cross) < 0.05;
+        }
+      } else {
+        const m = hit.m;
+        arrive = hit.t;
+        period = m.type === 'spinner' ? 2 * Math.PI / (m.arms * Math.abs(m.speed)) : m.type === 'blade' ? 2 * Math.PI / (m.arms * Math.abs(m.speed)) : m.period;
+        open = tt => {
+          if (m.type === 'spinner') {
+            const a0 = World.spinnerAngle(m, tt), pa = Math.atan2(hit.y - m.y, hit.x - m.x);
+            for (let k = 0; k < m.arms; k++) { let d = (a0 + k * 2 * Math.PI / m.arms - pa) % (2 * Math.PI); if (d < -Math.PI) d += 2 * Math.PI; if (d > Math.PI) d -= 2 * Math.PI; if (Math.abs(d) < 0.42) return false; }
+            return true;
+          }
+          if (m.type === 'blade') return !World.bladeState(m, tt).on;
+          // the whole way through: clear of the part at every step
+          const P = hit.path.length ? hit.path : [[0, hit.x, hit.y]];
+          for (const [dt, x, y] of P) {
+            if (m.type === 'drift') { const q = World.driftState(m, tt + dt); if (q.solid && Math.hypot(x - q.x, y - q.y) < m.r + BR + 2) return false; }
+            else if (m.type === 'train') { for (const c of World.trainCars(m, tt + dt)) if (Math.hypot(x - c.x, y - c.y) < m.r * 1.6 + BR + 2) return false; }
+            else { const q = World.sliderState(m, tt + dt); if (Math.abs(x - q.x) < m.w / 2 + BR + 1.5 && Math.abs(y - q.y) < m.h / 2 + BR + 1.5) return false; }
+          }
+          return true;
+        };
+      }
       const N = 48, wins = [];
       let startOpen = null;
       for (let i = 0; i <= N; i++) {
@@ -642,8 +797,13 @@
         if (o && startOpen === null) startOpen = i;
         if ((!o || i === N) && startOpen !== null) { wins.push([startOpen / N, i / N]); startOpen = null; }
       }
-      const arrive = hit.t, at = (arrive % period) / period;
-      this._tval = { wins, at, arrive, gap: open(now + arrive), period };
+      const at = (arrive % period) / period;
+      this._tval = { wins, at, arrive, gap: open(now + arrive), period, kind };
+      if (kind === 'deck') {
+        // which way the deck will tip the ball when it gets there
+        const k = lean(now + arrive), px = dz.dx * k, py = dz.dy * k;
+        this._tval.tip = Math.abs(k) < 0.4 ? 'level' : Math.abs(px) >= Math.abs(py) ? (px < 0 ? 'left' : 'right') : (py < 0 ? 'up' : 'down');
+      }
       return this._tval;
     }
   }

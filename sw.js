@@ -1,7 +1,7 @@
 /* Mini Golf service worker: the game keeps working offline for solo play.
    Code and pages: network first, so a new upload shows up straight away.
    Sound, fonts and icons: cache first, they never change name. */
-const CACHE = 'mg2-v1';
+const CACHE = 'mg2-v7';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));

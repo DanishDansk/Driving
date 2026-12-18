@@ -99,6 +99,17 @@
   };
   const colourOf = i => COLORS()[i] || COLORS()[1];
 
+  // Quick reactions: drawn icons, no typed chat. The server allows one every 3 seconds.
+  const REACTS = [
+    { k: 'nice', label: 'Nice putt', icon: 'r_nice' },
+    { k: 'unlucky', label: 'Unlucky', icon: 'r_unlucky' },
+    { k: 'wow', label: 'Wow', icon: 'r_wow' },
+    { k: 'haha', label: 'Ha ha', icon: 'r_haha' },
+    { k: 'hurry', label: 'Hurry up', icon: 'r_hurry' },
+    { k: 'gg', label: 'Good game', icon: 'r_gg' },
+  ];
+  const REACT_GAP = 3400, BUBBLE_MS = 2000, STALL_S = 60;   // a little over the server's 3 s, for network jitter
+
   function busyCard(app, text) {
     const el = app.ui.add(html`<div class="busy" style="position:absolute;inset:0;z-index:50"><div class="dim-bg"></div><div class="center"><div class="card"><div class="kicker">One moment</div><h3>${text}</h3><div class="loadbar"><i></i></div></div></div></div>`);
     return { remove: () => el.remove() };
@@ -287,6 +298,10 @@
       this.nextPoll = 0;
       this.fails = 0;
       this.heard = {};               // scores already announced
+      this.reacted = {};             // pid -> time of the last reaction shown
+      this.bubbles = [];             // reaction bubbles on screen
+      this.lastReact = 0;
+      this.viewAt = 0;               // when the last view arrived (performance.now)
     }
 
     attach() {
@@ -301,13 +316,17 @@
       if (app.room === this) app.room = null;
       if (app.net === this) app.net = null;
       const w = document.querySelector('.netwarn'); if (w) w.remove();
+      const L = document.getElementById('rx'); if (L) L.innerHTML = '';
+      this.bubbles = [];
     }
 
     me() { return this.v && this.v.players.find(p => p.me); }
 
     /* ---------- talking to the server ---------- */
     tick(now) {
-      if (this.dead || this.polling || now < this.nextPoll) return;
+      if (this.dead) return;
+      if (this.bubbles.length) this._placeBubbles(now);
+      if (this.polling || now < this.nextPoll) return;
       this.poll();
     }
     _interval() {
@@ -335,7 +354,6 @@
         this.nextPoll = performance.now() + (more ? 0 : this._interval());
       }
     }
-    // Writes go out one at a time, in order. A dropped connection is retried.
     // Writes go out one at a time, in order. A putt is only worth sending for a few seconds (the server checks
     // its time), but a finished hole must get through or the room would wait for us, so that one keeps trying.
     _q(fn, args, then, keepTrying) {
@@ -362,9 +380,11 @@
       if (v.out) return this._gone();
       const prev = this.v;
       this.v = v;
+      this.viewAt = t1;
+      this._incoming(v);
       if (v.phase === 'play' && v.round !== this.roundId) {
         this.roundId = v.round; this.putts = {}; this.replays.clear(); this.sent = {}; this.curseSent = {};
-        this.waiting = null; this.heard = {}; this.final = null; this.synced = false; this.started = false;
+        this.waiting = null; this.heard = {}; this.final = null; this.synced = false; this.started = false; this.outdated = false;
       }
       for (const p of v.putts) {
         if (p.id > this.since) this.since = p.id;
@@ -379,6 +399,7 @@
       }
       this.inLobby = false;
       if (!this.started) { this.started = true; return this._startRound(); }
+      if (this.outdated) return;
       this._announce(prev);
       this._playTick();
     }
@@ -510,6 +531,9 @@
     /* ---------- the round ---------- */
     _startRound() {
       const app = this.app, v = this.v, me = this.me();
+      // a room on courses this copy of the game doesn't have yet (the host updated first)
+      const known = ref => ref && (ref.gen != null || (MG.packById(ref.pack) && MG.packById(ref.pack).holes[ref.index]));
+      if (!(v.cfg && v.cfg.holes || []).every(known)) { this.outdated = true; return this._outdatedUI(); }
       const c = Object.assign({}, v.cfg, { room: true, mulligans: 0 });
       app.round = { c, title: c.title || 'Round', idx: Math.min(me.hole, c.holes.length), scores: [], curses: [], mulligans: 0, stats: { longest: 0, putts: 0 }, solo: false, room: true };
       for (const [k, cu] of Object.entries(me.curses || {})) app.round.curses[+k] = cu || null;
@@ -568,6 +592,7 @@
       const app = this.app, v = this.v, r = app.round, me = this.me();
       if (!r || !r.room || !me) return;
       this._syncScores();
+      if (app.wide) this.sideTick();
       const n = r.c.holes.length;
       if (this.waiting != null) {
         if (v.hole > this.waiting || (r.c.pace === 'free')) {
@@ -585,15 +610,15 @@
         if (this.final !== this._finalSig()) this.showFinal(true);
         return;
       }
-      // the server moved me on: I was away, so the hole was scored at the limit
+      // the server moved me on: I was away, or the host picked me up, so the hole was scored at the limit
       if (me.hole > r.idx && app.screen !== 'pick') {
         if (app.session) { app.session.leave(); app.session = null; }
-        app.ui.toast('You were away, so hole ' + (r.idx + 1) + ' was scored at the limit', 3500);
+        const s = me.scores && me.scores[r.idx];
+        app.ui.toast(s && s.h ? 'The host picked you up. Hole ' + (r.idx + 1) + ' counts as ' + s.s : 'You were away, so hole ' + (r.idx + 1) + ' was scored at the limit', 3800);
         r.idx = Math.min(me.hole, n);
         r.resume = null;
         return this._enterHole();
       }
-      if (app.wide) this.sideTick();
     }
 
     // A friend just finished a hole: say how it went.
@@ -608,7 +633,7 @@
           this.heard[key] = true;
           const was = prev.players.find(q => q.pid === p.pid);
           if (!was || (was.scores && was.scores[k])) continue;   // already known before this poll
-          if (r && +k === r.idx && !s.a) this.app.ui.toast(p.name + ': ' + (s.p ? 'picked up' : MG.scoreName(s.s - (s.b || 0), r.c.pars[+k])), 2600);
+          if (r && +k === r.idx && !s.a) this.app.ui.toast(p.name + ': ' + (s.h ? 'picked up by the host' : s.p ? 'picked up' : MG.scoreName(s.s - (s.b || 0), r.c.pars[+k])), 2600);
         }
       }
     }
@@ -652,7 +677,7 @@
       const c = r.c;
       const players = v.players.map(p => {
         const sc = [];
-        for (const [k, s] of Object.entries(p.scores || {})) sc[+k] = { strokes: s.s, par: c.pars[+k], bonus: s.b || 0, picked: !!s.p, name: holeName(c, +k) };
+        for (const [k, s] of Object.entries(p.scores || {})) sc[+k] = { strokes: s.s, par: c.pars[+k], bonus: s.b || 0, picked: !!s.p, name: holeName(c, +k), ns: !p.me && !this._seenIn(p, +k, s) };
         if (p.me) r.scores.forEach((x, i) => { if (x && !sc[i]) sc[i] = x; });
         return { name: p.name, color: p.me ? '#ffffff' : colourOf(p.color), scores: sc, me: p.me };
       });
@@ -671,7 +696,10 @@
       const app = this.app, v = this.v, idx = this.waiting;
       if (idx == null || !v) return;
       const others = v.players.filter(p => !p.me && p.hole <= idx && p.first <= idx);
-      const rows = others.map(p => { const s = this._strokesSoFar(p, idx); return `<div class="wrow"><i class="dot" style="background:${colourOf(p.color)}"></i><b>${esc(p.name)}</b><span>${p.away > 30 ? 'away' : s ? s + (s > 1 ? ' strokes' : ' stroke') : 'on the tee'}</span></div>`; }).join('');
+      const rows = others.map(p => {
+        const s = this._strokesSoFar(p, idx), pick = this._pickable(p);
+        return `<div class="wrow"><i class="dot" style="background:${colourOf(p.color)}"></i><b>${esc(p.name)}</b><span>${p.away > 30 ? 'away' : s ? s + (s > 1 ? ' strokes' : ' stroke') : 'on the tee'}</span>${pick ? `<button class="btn pickup" data-pid="${esc(p.pid)}">Pick up</button>` : ''}</div>`;
+      }).join('');
       const last = idx + 1 >= app.round.c.holes.length;
       const body = html`<div class="kicker">Hole ${idx + 1} done</div><b>${others.length ? 'Waiting for ' + names(others.map(p => p.name)) : last ? 'Adding up the card' : 'On to the next hole'}</b>
         <div class="wl">${raw(rows)}</div><p class="note">${others.length ? 'Their balls are the see-through ones. ' + (last ? 'The card comes up when everyone is in.' : 'The next hole starts when everyone is in.') : ''}</p>`;
@@ -679,10 +707,29 @@
       if (!el) {
         document.querySelectorAll('#ui .pace, #ui .center').forEach(e => e.remove());   // the hole's own card makes way
         el = app.ui.add(html`<div class="waitcard" role="status"></div>`); fit = true;
+        el.addEventListener('click', e => { const b = e.target.closest('.pickup'); if (b) this.pickup(b.dataset.pid); });
       }
-      el.innerHTML = String(body);
+      const h = String(body);
+      if (h !== el._sig) { el.innerHTML = h; el._sig = h; app._placeZoom(); }
       if (fit && app.session) { try { app.session.R.fitHole(app.session._pads(false)); } catch (e) { /* camera stays */ } }
     }
+    _outdatedUI() {
+      const app = this.app, v = this.v;
+      if (app.session) { app.session.leave(); app.session = null; }
+      app.round = null;
+      app.screen = 'outdated';
+      app.ui.clear();
+      const root = app.ui.add(html`<div class="screen"><div class="tbar"><button class="ib back" aria-label="Leave the room">${raw(IC.back)}</button><h2>${(v.cfg && v.cfg.title) || 'Round'}</h2><span class="r">Room ${v.code}</span></div>
+        <div class="scroll"><div class="wrap">
+          <div class="kicker">New courses in this room</div>
+          <h3 class="bigline">Your game needs an update</h3>
+          <p class="note">This room plays courses your copy of the game doesn't have yet. Reload the page, then tap Back to room ${v.code}. You keep your seat.</p>
+        </div></div>
+        <div class="botbar"><button class="btn primary reload">${raw(IC.again)}Reload</button></div></div>`);
+      root.querySelector('.back').onclick = () => this.leave(true);
+      root.querySelector('.reload').onclick = () => location.reload();
+    }
+
     _lateUI() {
       const app = this.app, v = this.v, r = app.round;
       if (app.session) { app.session.leave(); app.session = null; }
@@ -741,7 +788,7 @@
         if (res) break;
       }
       pts.push(b.x, b.y, b.z);
-      const R = { t0: p.t0, step: PHYS.DT * 4, pts: new Float32Array(pts), res: res || 'stop' };
+      const R = { t0: p.t0, step: PHYS.DT * 4, pts: new Float32Array(pts), res: res || 'stop', cup: [w.cup.x, w.cup.y], curse: !!curse };
       this.replays.set(p.id, R);
       if (this.replays.size > 600) this.replays.delete(this.replays.keys().next().value);
       return R;
@@ -797,12 +844,17 @@
       return s - par;
     }
     _rel(p) { return MG.relPar(this._relN(p)); }
-    chips() {
+    chips(all) {
       const v = this.v;
       if (!v) return [];
-      const others = v.players.filter(p => !p.me);
-      const out = others.slice(0, 3).map(p => html`<div class="chip"><i class="dot" style="background:${colourOf(p.color)}"></i>${p.name}<small>${this._rel(p)}</small></div>`);
+      const r = this.app.round, others = v.players.filter(p => !p.me);
+      // live on every view: total against par, and a tick once they are in on this hole
+      const out = others.slice(0, 3).map(p => {
+        const inn = r && p.hole > r.idx && p.first <= r.idx;
+        return html`<div class="chip${inn ? ' in' : ''}"><i class="dot" style="background:${colourOf(p.color)}"></i>${p.name}<small>${this._rel(p)}</small>${inn ? raw(IC.check) : ''}</div>`;
+      });
       if (others.length > 3) out.push(html`<div class="chip"><small>${others.length - 3} more in the room</small></div>`);
+      if (all) out.push(html`<div class="chip all">${raw(IC.scores)}All scores</div>`);
       return out;
     }
     _sideRows() {
@@ -812,19 +864,185 @@
         let st;
         if (p.first > r.idx && p.hole <= r.idx) st = 'Joins on hole ' + (p.first + 1);
         else if (p.hole >= r.c.holes.length) st = 'Finished the round';
-        else if (p.hole > r.idx && p.scores && p.scores[r.idx]) { const x = p.scores[r.idx]; st = x.a ? 'Away, picked up' : 'In: ' + (x.p ? 'picked up' : MG.scoreName(x.s - (x.b || 0), r.c.pars[r.idx]).toLowerCase()); }
+        else if (p.hole > r.idx && p.scores && p.scores[r.idx]) {
+          const x = p.scores[r.idx];
+          st = x.a ? 'Away, picked up' : x.h ? 'Picked up by the host' : 'In: ' + (x.p ? 'picked up' : MG.scoreName(x.s - (x.b || 0), r.c.pars[r.idx]).toLowerCase());
+          if (!p.me && !this._seenIn(p, r.idx, x)) st += ' (not seen going in)';
+        }
         else if (p.hole === r.idx) { const s = p.me ? (this.app.session ? this.app.session.strokes : 0) : this._strokesSoFar(p, r.idx); st = s ? s + (s > 1 ? ' strokes this hole' : ' stroke this hole') : 'On the tee'; }
         else st = 'Hole ' + (p.hole + 1);
         if (p.away > 30 && !p.me) st += ', away';
-        return `<div class="prow"><i class="dot" style="background:${p.me ? '#ffffff' : colourOf(p.color)}"></i><span class="t"><b>${esc(p.name)}${p.me ? ' <small>you</small>' : ''}</b><small>${esc(st)}</small></span><span class="sc">${this._rel(p)}</span></div>`;
+        const pick = this._pickable(p) ? `<button class="btn pickup" data-pid="${esc(p.pid)}">Pick up</button>` : '';
+        return `<div class="prow"><i class="dot" style="background:${p.me ? '#ffffff' : colourOf(p.color)}"></i><span class="t"><b>${esc(p.name)}${p.me ? ' <small>you</small>' : ''}</b><small>${esc(st)}</small></span>${pick}<span class="sc">${this._rel(p)}</span></div>`;
       }).join('');
     }
-    sideList(list) { list.innerHTML = this._sideRows(); this._sideSig = list.innerHTML; }
+    _pickClicks(el) {
+      if (el._pickOn) return;
+      el._pickOn = true;
+      el.addEventListener('click', e => { const b = e.target.closest('.pickup'); if (b) { e.stopPropagation(); this.pickup(b.dataset.pid); } });
+    }
+    sideList(list) { this._pickClicks(list); list.innerHTML = this._sideRows(); this._sideSig = list.innerHTML; }
     sideTick() {
       const list = document.querySelector('#ui .side .plist');
       if (!list) return;
       const h = this._sideRows();
       if (h !== this._sideSig) { list.innerHTML = h; this._sideSig = h; }
+    }
+
+    /* ---------- the scoreboard on a phone: live chips and a full Scores sheet ---------- */
+    phoneTick() {
+      const ch = document.querySelector('#ui .chips.tap');
+      if (ch) {
+        const h = this.chips(ch.dataset.all === '1').map(String).join('');
+        if (h !== ch._sig) {
+          ch.querySelectorAll('.chip:not(.curse)').forEach(e => e.remove());
+          ch.insertAdjacentHTML('beforeend', h);
+          ch._sig = h;
+        }
+      }
+      const list = document.querySelector('#ui .scoresheet .plist');
+      if (list) { const h = this._sideRows(); if (h !== list._sig) { list.innerHTML = h; list._sig = h; } }
+    }
+    scoresSheet() {
+      const app = this.app, v = this.v, r = app.round;
+      if (!v || !r) return;
+      const old = document.querySelector('#ui .scoresheet'); if (old) old.closest('.menuwrap').remove();
+      const done = n => (n === 1 ? '1 hole' : n + ' holes');
+      const wrap = app.ui.add(html`<div class="menuwrap" style="position:absolute;inset:0;z-index:30"><div class="dim-bg"></div>
+        <div class="menu scoresheet" role="dialog" aria-label="Scores"><div class="mh"><b>Scores</b><button class="ib x" aria-label="Close">${raw(IC.close)}</button></div>
+        <div class="kicker">Hole ${r.idx + 1} of ${r.c.holes.length}, totals against par after ${done(Object.keys((this.me() || {}).scores || {}).length)}</div>
+        <div class="plist"></div>
+        <p class="note">${r.c.pace === 'free' ? 'Everyone plays at their own pace.' : 'The next hole starts when everyone is in.'}${v.host && r.c.pace !== 'free' ? ' You can pick up a player who is a minute behind everyone else.' : ''}</p></div></div>`);
+      const list = wrap.querySelector('.plist');
+      this._pickClicks(list);
+      list.innerHTML = this._sideRows(); list._sig = list.innerHTML;
+      const close = () => wrap.remove();
+      wrap.querySelector('.dim-bg').onclick = close;
+      wrap.querySelector('.x').onclick = close;
+      app.audio.ui('open');
+    }
+
+    /* ---------- host pick-up: a player a minute behind everyone else on the hole ---------- */
+    _pickable(p) {
+      const v = this.v, r = this.app.round;
+      if (!v || !v.host || !r || r.c.pace === 'free' || p.me || p.hole !== v.hole || p.first > v.hole) return false;
+      const others = v.players.filter(q => q.pid !== p.pid && q.first <= v.hole);
+      if (!others.length || others.some(q => q.hole <= v.hole)) return false;
+      const since = (performance.now() - this.viewAt) / 1000;
+      return Math.min(...others.map(q => (q.doneAgo == null ? -1 : q.doneAgo))) + since >= STALL_S;
+    }
+    async pickup(pid) {
+      const app = this.app, p = this.v && this.v.players.find(q => q.pid === pid);
+      if (!p || !this._pickable(p)) return;
+      const c = app.round.c, idx = this.v.hole, par = c.pars[idx] || 3, cap = par + (c.limit ? c.limit : 6);
+      if (!(await app.ui.confirm('Pick up ' + p.name + '?', 'Hole ' + (idx + 1) + ' counts as ' + cap + ' for them, and the room moves on to the next hole.', 'Pick up'))) return;
+      try {
+        const a = await net.rpc('mg_pickup', { p_code: this.code, p_pid: pid });
+        app.ui.toast(a === 'ok' ? p.name + ' was picked up' : p.name + ' could not be picked up. They may have just finished.', 3000);
+      } catch (e) { app.ui.toast(e.message, 3000); }
+      this.nextPoll = 0;
+    }
+
+    /* ---------- did this device see the ball go in? ---------- */
+    // Every device replays every putt. A score that claims a hole-out is marked when the replay of the last putt
+    // does not end in the cup (or close enough for a gimme), or when it claims fewer strokes than there were putts.
+    _seenIn(p, idx, s) {
+      if (!s || s.p || s.a || s.h) return true;          // picked up: nothing to see
+      const r = this.app.round;
+      if (!r) return true;
+      const list = this._list(p.pid, idx);
+      if (!list.length) return false;
+      let water = 0;
+      for (let k = 0; k < list.length - 1; k++) if (this._replay(p.pid, idx, k).res === 'water') water += 1;
+      const R = this._replay(p.pid, idx, list.length - 1), c = r.c;
+      let need = list.length + water;
+      if (R.res !== 'cup') {
+        const g = c.gimme || 0, e = R.pts.length - 3, cup = R.cup;
+        if (!g || R.res !== 'stop' || !cup || R.curse || Math.hypot(R.pts[e] - cup[0], R.pts[e + 1] - cup[1]) > g) return false;
+        need += 1;
+      }
+      return s.s >= need;
+    }
+
+    /* ---------- reactions ---------- */
+    reactMenu() {
+      const app = this.app;
+      const old = document.querySelector('#ui .reactsheet'); if (old) { old.closest('.menuwrap').remove(); return; }
+      const wrap = app.ui.add(html`<div class="menuwrap" style="position:absolute;inset:0;z-index:30"><div class="dim-bg"></div>
+        <div class="menu reactsheet" role="dialog" aria-label="Send a reaction"><div class="mh"><b>Send a reaction</b><button class="ib x" aria-label="Close">${raw(IC.close)}</button></div>
+        <div class="rgrid">${REACTS.map(x => html`<button class="rb" data-k="${x.k}">${raw(IC[x.icon])}<span>${x.label}</span></button>`)}</div>
+        <p class="note">Everyone in the room sees it over your ball for two seconds.</p></div></div>`);
+      const close = () => wrap.remove();
+      wrap.querySelector('.dim-bg').onclick = close;
+      wrap.querySelector('.x').onclick = close;
+      wrap.querySelectorAll('.rb').forEach(b => { b.onclick = () => { close(); this.react(b.dataset.k); }; });
+      app.audio.ui('open');
+    }
+    react(kind) {
+      const app = this.app, now = performance.now(), me = this.me();
+      if (!REACTS.some(x => x.k === kind) || !me) return;
+      const wait = REACT_GAP - (now - this.lastReact);
+      if (wait > 0) return app.ui.toast('One reaction every 3 seconds. Try again in ' + Math.ceil(wait / 1000) + ' s');
+      this.lastReact = now;
+      this._bubble(me, kind);
+      app.audio.ui('select');
+      net.rpc('mg_react', { p_code: this.code, p_kind: kind })
+        .then(a => { if (a !== 'ok') app.ui.toast('That reaction did not go out', 2400); })
+        .catch(() => app.ui.toast('That reaction did not go out', 2400));
+    }
+    // New reactions from friends arrive with each view. Old ones (from before I looked) are not shown.
+    _incoming(v) {
+      for (const p of v.players) {
+        if (!p.react || !p.reactAt) continue;
+        const seen = this.reacted[p.pid];
+        this.reacted[p.pid] = p.reactAt;
+        if (p.me || seen === p.reactAt || seen === undefined && !this.v0) continue;
+        if (v.now && v.now - p.reactAt > 4000) continue;
+        if (!REACTS.some(x => x.k === p.react)) continue;
+        this._bubble(p, p.react);
+        this.app.audio.ui('notification');
+      }
+      this.v0 = true;
+    }
+    _layer() {
+      let L = document.getElementById('rx');
+      if (!L) { L = document.createElement('div'); L.id = 'rx'; L.setAttribute('aria-live', 'polite'); document.body.insertBefore(L, document.getElementById('ui')); }
+      return L;
+    }
+    _bubble(p, kind) {
+      const x = REACTS.find(q => q.k === kind);
+      for (const b of this.bubbles.filter(b => b.pid === p.pid)) b.el.remove();
+      this.bubbles = this.bubbles.filter(b => b.pid !== p.pid);
+      const col = p.me ? '#ffffff' : colourOf(p.color);
+      const el = MG.el(html`<div class="rbub" style="--c:${col}">${raw(IC[x.icon])}<span><b>${p.me ? 'You' : p.name}</b>${x.label}</span></div>`);
+      this._layer().appendChild(el);
+      this.bubbles.push({ pid: p.pid, me: !!p.me, el, until: performance.now() + BUBBLE_MS });
+      this._placeBubbles(performance.now());
+    }
+    // Each frame: over that player's ball when it is on screen, otherwise in a row under the top bar.
+    _placeBubbles(now) {
+      const app = this.app, S = app.session, top = (app.land ? 52 : 66) + (app.safeTop || 0);
+      let row = 0;
+      this.bubbles = this.bubbles.filter(b => {
+        if (now > b.until) { b.el.remove(); return false; }
+        let at = null;
+        if (S && S.R && app.screen === 'play') {
+          let w = null;
+          if (b.me) w = S.ball;
+          else {
+            const p = this.v && this.v.players.find(q => q.pid === b.pid), r = app.round;
+            if (p && r && p.first <= r.idx && p.hole === r.idx) w = this._ghostAt(p, r.idx, app.clock(), false);
+          }
+          if (w) {
+            const [sx, sy] = S.R.w2s(w.x, w.y), vw = innerWidth - (app.landW || 0) - (app.wide ? (app.sideW || 0) : 0);
+            if (sx > 70 && sx < vw - 70 && sy > top + 60 && sy < innerHeight - 150) at = [sx, sy - 36];
+          }
+        }
+        if (at) { b.el.classList.add('over'); b.el.style.left = at[0] + 'px'; b.el.style.top = at[1] + 'px'; }
+        else { b.el.classList.remove('over'); b.el.style.left = ''; b.el.style.top = (top + 46 * row++) + 'px'; }
+        b.el.classList.toggle('out', b.until - now < 300);
+        return true;
+      });
     }
 
     menuRows() {

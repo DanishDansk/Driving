@@ -1,0 +1,60 @@
+/* Volcano: hard mini golf on a live volcano. Lava costs a stroke like water, surges of lava come and go, steam vents blow, obsidian is glass fast, ash is slow. Hard. */
+MG.addPack({ id: 'volcano', name: 'Volcano', theme: 'volcano', difficulty: 'Hard', kindLabel: 'mini golf', blurb: 'Lava, steam vents and glass-fast obsidian', holes: [
+  { name: 'Ash Field', par: 2, kind: 'mini', hint: 'Loose ash across the middle soaks up speed. Lava sits on the left, so do not drift.',
+    lane: { pts: [[0, 600], [0, 40]], w: 118 }, tee: [0, 560], cup: [8, 94],
+    zones: [{ type: 'ash', rect: [-60, 260, 120, 110] }, { type: 'lava', blob: [-48, 440, 18, 40, 0, 0.15, 91] }],
+    posts: [[30, 190, 9]],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.5, scale: 140, seed: 91 }] },
+
+  { name: 'Lava Moat', par: 3, kind: 'mini', hint: 'Lava across the whole lane. The stone bridge is the only way over and it is not in the middle.',
+    lane: { pts: [[0, 720], [0, 40]], w: 140 }, tee: [0, 680], cup: [-14, 96],
+    zones: [{ type: 'lava', band: { x0: -72, x1: 72, y: 380, w: 80, amp: 10, k: 0.02, seed: 5 } }, { type: 'bridge', rect: [2, 316, 58, 130, 6] }],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.5, scale: 140, seed: 92 }] },
+
+  { name: 'Steam Vents', par: 2, kind: 'mini', hint: 'Two vents sit right on the line and blow in turns. Roll over one while it blows and the steam throws you sideways, towards the lava.',
+    lane: { pts: [[0, 820], [0, 40]], w: 136 }, tee: [0, 780], cup: [0, 100],
+    zones: [{ type: 'vent', circle: [-16, 520, 30], period: 4, on: 1.3, phase: 0 }, { type: 'vent', circle: [16, 330, 30], period: 4, on: 1.3, phase: 2 },
+      { type: 'lava', blob: [-54, 520, 14, 46, 0, 0.15, 93] }, { type: 'lava', blob: [54, 520, 14, 46, 0, 0.15, 94] },
+      { type: 'lava', blob: [-54, 330, 14, 46, 0, 0.15, 95] }, { type: 'lava', blob: [54, 330, 14, 46, 0, 0.15, 96] }],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.5, scale: 140, seed: 93 }] },
+
+  { name: 'Obsidian Slide', par: 2, kind: 'mini', hint: 'Black volcanic glass, downhill. Barely touch it. The ash behind the hole is your friend.',
+    lane: { pts: [[0, 520], [0, 40]], w: 124 }, tee: [0, 480], cup: [0, 150],
+    zones: [{ type: 'obsidian', rect: [-62, 190, 124, 250] }, { type: 'ash', rect: [-62, 40, 124, 80] }],
+    terrain: [{ f: 'tilt', down: 270, grade: 2.2 }, { f: 'noise', amp: 0.3, scale: 140, seed: 94 }] },
+
+  { name: 'Lava Surge', par: 3, kind: 'mini', hint: 'Lava surges across the lane and pulls back. When it is out you can roll over the crust. Watch it twice before you go.',
+    lane: { pts: [[0, 1060], [0, 760], [-40, 520], [0, 300], [0, 40]], w: 130 }, tee: [0, 1020], cup: [0, 100],
+    zones: [{ type: 'tide', look: 'lava', band: { x0: -110, x1: 50, y: 560, wmax: 80, amp: 12, k: 0.02, period: 7, phase: 0.5 } },
+      { type: 'obsidian', rect: [-66, 760, 132, 140] }],
+    posts: [[40, 300, 10]],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.5, scale: 150, seed: 95 }] },
+
+  { name: 'Basalt Columns', par: 3, kind: 'mini', hint: 'A field of basalt columns. They bounce dead, so pick a clear line rather than banking.',
+    lane: { pts: [[0, 900], [0, 40]], w: 160 }, tee: [0, 860], cup: [20, 100],
+    posts: [[-40, 640, 12], [30, 580, 13], [-10, 500, 11], [50, 440, 12], [-50, 400, 13], [10, 330, 12], [-30, 250, 11], [50, 220, 12]],
+    zones: [{ type: 'ash', rect: [-80, 680, 160, 70] }],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.6, scale: 150, seed: 96 }] },
+
+  { name: 'Fumarole Ridge', par: 3, kind: 'mini', hint: 'A narrow ridge with lava on both sides and a vent half way. Firm enough to pass the vent, soft enough to stay on the ridge.',
+    lane: { pts: [[0, 980], [0, 40]], w: 170 }, tee: [0, 940], cup: [0, 100],
+    zones: [{ type: 'lava', rect: [-85, 300, 40, 420] }, { type: 'lava', rect: [45, 300, 40, 420] },
+      { type: 'vent', circle: [0, 500, 22], period: 5, on: 1.4, phase: 0.5 }],
+    terrain: [{ f: 'ridge', a: [0, 760], b: [0, 260], h: 1.5, w: 32 }, { f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.4, scale: 150, seed: 97 }] },
+
+  { name: 'Twin Surges', par: 3, kind: 'mini', hint: 'Two lava surges, the second a moment behind the first. Go as the first pulls back and you meet the second on its way out too.',
+    lane: { pts: [[0, 720], [0, 40]], w: 128 }, tee: [0, 680], cup: [0, 96],
+    zones: [{ type: 'tide', look: 'lava', band: { x0: -72, x1: 72, y: 480, wmax: 58, amp: 8, k: 0.025, period: 6, phase: 0 } },
+      { type: 'tide', look: 'lava', band: { x0: -72, x1: 72, y: 280, wmax: 58, amp: 8, k: 0.025, period: 6, phase: -0.9 } }],
+    terrain: [{ f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.4, scale: 140, seed: 98 }] },
+
+  { name: 'The Crater', par: 4, kind: 'mini', hint: 'Across a lava surge, past the vents and into the crater. The hole sits in the bowl inside a ring of lava: two bridges cross it.',
+    boundary: { poly: [[-70, 1300], [70, 1300], [70, 780], [210, 640], [220, 260], [120, 60], [-120, 60], [-220, 260], [-210, 640], [-70, 780]] },
+    tee: [0, 1260], cup: [0, 330],
+    zones: [{ type: 'tide', look: 'lava', band: { x0: -78, x1: 78, y: 1000, wmax: 70, amp: 6, k: 0.03, period: 6, phase: 1 } },
+      { type: 'vent', circle: [-30, 840, 22], period: 4.5, on: 1.3, phase: 0 },
+      { type: 'lava', blob: [0, 340, 160, 160, 0, 0.05, 99] }, { type: 'land', kind: 'obsidian', blob: [0, 340, 122, 122, 0, 0.05, 100] },
+      { type: 'bridge', rect: [-30, 446, 60, 80, 6] }, { type: 'bridge', rect: [-186, 310, 80, 60, 6] }],
+    posts: [[100, 700, 12], [-110, 620, 11]],
+    terrain: [{ f: 'bowl', at: [0, 340], depth: 3, r: 150 }, { f: 'tilt', down: 90, grade: 0.4 }, { f: 'noise', amp: 0.4, scale: 160, seed: 99 }] },
+]});

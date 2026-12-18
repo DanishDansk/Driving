@@ -24,6 +24,15 @@
     'curse-picked': 'sfx/goofy-curse-picked', 'curse-lag': 'sfx/goofy-lag-ball', 'curse-spiral': 'sfx/goofy-spiral',
     'curse-rocket': 'sfx/goofy-rocket-ball', 'curse-echo': 'sfx/goofy-echo-ball', 'curse-shy': 'sfx/goofy-shy-hole',
     'curse-hungry': 'sfx/goofy-hungry-hole', 'curse-decoy': 'sfx/goofy-decoy-spit', windmill: 'sfx/windmill-loop',
+    // update 2: the new courses
+    lava: 'sfx/lava-sizzle', steam: 'sfx/steam-hiss', 'snow-thud': 'sfx/snow-thud', bamboo: 'sfx/bamboo-knock', quack: 'sfx/duck-quack',
+    // update 3
+    fall: 'sfx/ball-fall', ghost: 'sfx/ghost-touch', metal: 'sfx/metal-clank', drone: 'sfx/drone-bump', crab: 'sfx/crab-click',
+    palm: 'sfx/palm-thud', wave: 'sfx/wave-wash', 'dust-land': 'sfx/dust-land',
+    // update 4
+    gust: 'sfx/wind-gust', jet: 'sfx/water-jet', dragon: 'sfx/dragon-hiss', boulder: 'sfx/boulder-knock', canoe: 'sfx/canoe-knock',
+    // update 5
+    cannon: 'sfx/cannon-boom', spring: 'sfx/spring-boing', train: 'sfx/train-toot', leaves: 'sfx/leaf-crunch', jelly: 'sfx/jelly-bump',
   };
   // per course: music tracks and one ambience loop
   const PACK_SOUND = {
@@ -32,6 +41,22 @@
     canyon: { music: ['music/canyon-1'], amb: 'amb/canyon' },
     alpine: { music: ['music/alpine-1'], amb: 'amb/alpine' },
     classic: { music: ['music/classic-1'], amb: 'amb/classic' },
+    bali: { music: ['music/bali-1'], amb: 'amb/bali' },
+    kyoto: { music: ['music/kyoto-1'], amb: 'amb/kyoto' },
+    winter: { music: ['music/winter-1'], amb: 'amb/winter' },
+    volcano: { music: ['music/volcano-1'], amb: 'amb/volcano' },
+    city: { music: ['music/city-1'], amb: 'amb/city' },
+    manor: { music: ['music/manor-1'], amb: 'amb/manor' },
+    moon: { music: ['music/moon-1'], amb: 'amb/moon' },
+    tropical: { music: ['music/tropical-1'], amb: 'amb/tropical' },
+    komodo: { music: ['music/komodo-1'], amb: 'amb/komodo' },
+    rajaampat: { music: ['music/rajaampat-1'], amb: 'amb/rajaampat' },
+    sky: { music: ['music/sky-1'], amb: 'amb/sky' },
+    jungle: { music: ['music/jungle-1'], amb: 'amb/jungle' },
+    pirate: { music: ['music/pirate-1'], amb: 'amb/pirate' },
+    toyroom: { music: ['music/toyroom-1'], amb: 'amb/toyroom' },
+    autumn: { music: ['music/autumn-1'], amb: 'amb/autumn' },
+    reef: { music: ['music/reef-1'], amb: 'amb/reef' },
   };
   MG.PACK_SOUND = PACK_SOUND;
 
@@ -239,6 +264,30 @@
         else if (k === 'rock' || k === 'land') { gain = 0.55 * v; f = 1200 + v * 1600; hpf = 200; }
         else if (k === 'carpet') { gain = 0.42 * Math.pow(v, 0.85); f = 520 + v * 1100; bodyG = 2; }
         else if (k === 'rough' || k === 'collar') { gain = 0.3 * v; f = 340 + v * 600; }
+        else if (k === 'gravel' || k === 'crust') { gain = 0.5 * v; f = 1500 + v * 1900; hpf = 320; }   // raked gravel, cooled lava: gritty
+        else if (k === 'snow') { gain = 0.2 * v; f = 620 + v * 520; hpf = 140; }                          // soft and muffled
+        else if (k === 'ash' || k === 'moss') { gain = 0.2 * v; f = 420 + v * 420; }
+        else if (k === 'ice' || k === 'obsidian') { gain = 0.24 * v; f = 2000 + v * 1800; hpf = 800; }    // glassy hiss
+        else if (k === 'flow') { gain = 0.34 * v; f = 1300 + v * 900; hpf = 420; bodyG = -4; }
+        // update 3
+        else if (k === 'roof') { gain = 0.5 * v; f = 1100 + v * 1500; hpf = 180; }                         // tar and grit
+        else if (k === 'metal') { gain = 0.55 * Math.pow(v, 0.8); f = 900 + v * 1400; bodyG = 6; hpf = 160; } // a hollow drum
+        else if (k === 'glass') { gain = 0.26 * v; f = 2400 + v * 2200; hpf = 900; }
+        else if (k === 'floor') { gain = 0.7 * Math.pow(v, 0.8); f = 480 + v * 950; bodyG = 8; }            // old boards
+        else if (k === 'rug') { gain = 0.2 * v; f = 360 + v * 420; }
+        else if (k === 'regolith' || k === 'wetsand') { gain = 0.36 * v; f = 900 + v * 1100; hpf = 220; }
+        else if (k === 'dust') { gain = 0.16 * v; f = 520 + v * 500; hpf = 160; }
+        else if (k === 'puddle' || k === 'surf') { gain = 0.32 * v; f = 1500 + v * 1000; hpf = 480; bodyG = -4; }
+        // update 4
+        else if (k === 'temple') { gain = 0.46 * v; f = 950 + v * 1400; hpf = 170; }                        // worn temple stone, a little grit
+        else if (k === 'savanna') { gain = 0.26 * v; f = 330 + v * 600; hpf = 110; }                       // dry grass brushing the ball
+        else if (k === 'cloud') { gain = 0.12 * v; f = 380 + v * 360; hpf = 140; }                         // a cloud: soft and muffled
+        // update 5
+        else if (k === 'deck') { gain = 0.72 * Math.pow(v, 0.8); f = 460 + v * 950; bodyG = 8; }            // ship's planks, hollow underneath
+        else if (k === 'playmat') { gain = 0.3 * v; f = 600 + v * 700; bodyG = 3; }                        // foam tiles
+        else if (k === 'leaves') { gain = 0.42 * v; f = 2200 + v * 2400; hpf = 900; bodyG = -4; }          // dry leaves: a crisp rustle
+        else if (k === 'wetleaves') { gain = 0.24 * v; f = 700 + v * 800; hpf = 180; }                    // wet leaves: a soft slither
+        else if (k === 'seabed' || k === 'seagrass') { gain = 0.16 * v; f = 300 + v * 380; hpf = 90; }    // under water: muffled
         else { gain = 0.34 * Math.pow(v, 0.85); f = 380 + v * 900; }   // green: a soft, low rumble
       }
       R.g.gain.setTargetAtTime(gain, t, gain > R.g.gain.value ? 0.03 : 0.08);
@@ -264,12 +313,52 @@
         case 'rim': this._play(k > 0.35 ? 'lip' : 'rim', { gain: 0.35 + 0.65 * k }); break;
         case 'land': this._play('rail-soft', { gain: 0.15 + 0.4 * k, rate: 0.6, lp: 700 }); break;
         case 'ball': this._play('stone', { gain: 0.2 + 0.6 * k, rate: 1.6 }); break;
+        case 'bamboo': this._play('bamboo', { gain: 0.25 + 0.75 * k, vary: 0.1 }); break;
+        case 'snowwood': this._play(k > 0.45 ? 'rail-hard' : 'rail-soft', { gain: 0.2 + 0.65 * k, lp: 2200 }); break;
+        case 'basalt': this._play('stone', { gain: 0.3 + 0.7 * k, rate: 0.8, lp: 3000 }); break;
+        case 'shrine': this._play('stone', { gain: 0.25 + 0.7 * k, rate: 0.93 }); break;
+        case 'ice': this._play('stone', { gain: 0.2 + 0.6 * k, rate: 1.35 }); break;
+        case 'snow': this._play('snow-thud', { gain: 0.3 + 0.6 * k }); break;
+        case 'paper': this._play('rail-soft', { gain: 0.2 + 0.5 * k, rate: 1.3, lp: 1800 }); break;
+        case 'carousel': this._play('rail-hard', { gain: 0.25 + 0.65 * k, rate: 0.92 }); break;
+        case 'duck': this._play('quack', { gain: 0.5 + 0.4 * k, vary: 0.12 }); this._play('rail-soft', { gain: 0.2 + 0.3 * k, rate: 0.8, lp: 1200 }); break;
+        // update 3
+        case 'metal': case 'ac': this._play('metal', { gain: 0.25 + 0.7 * k, vary: 0.08 }); break;
+        case 'module': this._play('metal', { gain: 0.25 + 0.65 * k, rate: 1.18, vary: 0.06 }); break;
+        case 'brick': this._play('stone', { gain: 0.25 + 0.7 * k, rate: 0.9, lp: 3200 }); break;
+        case 'bookcase': this._play(k > 0.45 ? 'rail-hard' : 'rail-soft', { gain: 0.25 + 0.7 * k, rate: 0.84, lp: 2400 }); break;
+        case 'crate': this._play(k > 0.45 ? 'rail-hard' : 'rail-soft', { gain: 0.25 + 0.7 * k, rate: 0.78, lp: 2000 }); break;
+        case 'ghost': this._play('ghost', { gain: 0.35 + 0.5 * k, vary: 0.1 }); break;
+        case 'drone': this._play('drone', { gain: 0.35 + 0.6 * k, vary: 0.08 }); break;
+        case 'crab': this._play('crab', { gain: 0.45 + 0.5 * k, vary: 0.12 }); this._play('rail-soft', { gain: 0.15 + 0.3 * k, rate: 1.5, lp: 2500 }); break;
+        case 'palm': this._play('palm', { gain: 0.3 + 0.7 * k, vary: 0.08 }); break;
+        case 'dust': this._play('dust-land', { gain: 0.35 + 0.6 * k, vary: 0.1 }); break;
+        // update 4
+        case 'dragon': this._play('dragon', { gain: 0.4 + 0.5 * k, vary: 0.12 }); this._play('rail-soft', { gain: 0.2 + 0.4 * k, rate: 0.6, lp: 900 }); break;
+        case 'boulder': this._play('boulder', { gain: 0.35 + 0.65 * k, vary: 0.08 }); break;
+        case 'canoe': this._play('canoe', { gain: 0.3 + 0.7 * k, vary: 0.1 }); break;
+        // update 5
+        case 'ship': this._play(k > 0.45 ? 'rail-hard' : 'rail-soft', { gain: 0.25 + 0.75 * k, rate: 0.9 }); break;
+        case 'toy': this._play(k > 0.45 ? 'rail-hard' : 'rail-soft', { gain: 0.25 + 0.7 * k, rate: 1.25, lp: 3500 }); break;
+        case 'coral': this._play('stone', { gain: 0.25 + 0.65 * k, rate: 0.9, lp: 2800 }); break;
+        case 'train': this._play('train', { gain: 0.5 + 0.4 * k, vary: 0.06 }); this._play('metal', { gain: 0.2 + 0.4 * k, rate: 1.3 }); break;
+        case 'jelly': this._play('jelly', { gain: 0.4 + 0.5 * k, vary: 0.12 }); break;
         default: this._play('rail-soft', { gain: 0.3 * k });
       }
     },
     cup() { this._play('cup-drop', { gain: 0.95 }); if (Math.random() < 0.5) this._play('cup-rattle', { gain: 0.45, delay: 0.12 }); },
     splash() { this._play('splash', { gain: 0.9 }); },
+    lava() { this._play('lava', { gain: 0.9 }); },
+    fall() { this._play('fall', { gain: 0.85 }); },
+    wave(g = 0.5, pan = 0) { this._play('wave', { gain: g, pan, vary: 0.08 }); },
+    steam(g = 0.6, pan = 0) { this._play('steam', { gain: g, pan, vary: 0.12 }); },
+    gust(kind = 'wind', g = 0.5, pan = 0) { this._play(kind === 'jet' ? 'jet' : 'gust', { gain: g, pan, vary: 0.1 }); },
+    soft(kind) { this._play('snow-thud', { gain: kind === 'ash' ? 0.3 : 0.45, rate: kind === 'ash' ? 0.8 : 1, vary: 0.1 }); },
+    plip() { this._play('splash', { gain: 0.18, rate: 1.8, lp: 2600, vary: 0.15 }); },
     sand() { this._play('sand-land', { gain: 0.8 }); },
+    cannon() { this._play('cannon', { gain: 0.85, vary: 0.05 }); },
+    spring(v) { this._play('spring', { gain: 0.35 + 0.6 * clamp((v || 0) / 250, 0, 1), vary: 0.1 }); },
+    leaves() { this._play('leaves', { gain: 0.6, vary: 0.12 }); },
     pipe() { this._play('rail-soft', { gain: 0.5, rate: 0.55, lp: 600 }); this._play('rail-soft', { gain: 0.35, rate: 0.5, lp: 500, delay: 0.35 }); },
     spit() { this._play('curse-decoy', { gain: 0.8 }); },
     curse(k) { this._play(k ? 'curse-' + k : 'ui-select', { gain: 0.8 }); if (k) this._play('curse-picked', { gain: 0.5 }); },

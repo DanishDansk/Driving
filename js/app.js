@@ -21,6 +21,9 @@
   MG.SPEEDS = SPEEDS;
   const CURSE_ORDER = ['lag', 'spiral', 'rocket', 'echo', 'shy', 'wander', 'hungry', 'decoy'];
   const NASTY = { spiral: 2, shy: 2, wander: 2 };
+  // what a fall is called on each course, and what knocked a resting ball
+  const GAP_NAME = { city: 'Off the roof', manor: 'Through the floor', moon: 'Down the chasm', sky: 'Off the edge', jungle: 'Into the pit', reef: 'Into the deep' };
+  const KNOCK = { mover: 'Knocked by a moving part', vent: 'Blown by a steam vent', wave: 'Washed by a wave' };
 
   function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
   MG.hashStr = hashStr;
@@ -46,7 +49,18 @@
       this.clockBase = performance.now();
       this.clockOffset = 0;
       this.layout();
-      window.addEventListener('resize', () => { this.layout(); this.renderer.resize(); if (this.screen === 'home') this.home(); else if (this.session) this.playUI(this.session); });
+      this._lastW = window.innerWidth;
+      window.addEventListener('resize', () => {
+        const was = this.land, wasWide = this.wide, widthChanged = window.innerWidth !== this._lastW;
+        this._lastW = window.innerWidth;
+        this.layout(); this.renderer.resize();
+        if (this.screen === 'home') {
+          // a phone's address bar showing or hiding only changes the height: keep the scroll, just redraw the map
+          if (widthChanged) this.home();
+          else { const cv = document.querySelector('.home .map canvas'), P = this.packs()[this.packIdx]; if (cv && P) MG.drawMap(cv, P); }
+        } else if (this.screen === 'courses') { if (widthChanged) { const sc = document.querySelector('.courses .scroll'), y = sc ? sc.scrollTop : 0; this.coursesScreen(); const s2 = document.querySelector('.courses .scroll'); if (s2) s2.scrollTop = y; } }
+        else if (this.session && (widthChanged || was !== this.land || wasWide !== this.wide)) this.playUI(this.session);
+      });
       document.addEventListener('visibilitychange', () => { if (document.hidden) this.audio.suspend(); else this.audio.resume(); });
       let last = performance.now();
       const loop = now => {
@@ -67,10 +81,15 @@
       const w = window.innerWidth, h = window.innerHeight;
       this.wide = w >= 980 && w > h * 1.15;
       this.sideW = this.wide ? 330 : 0;
+      // a phone held sideways: thin top bar, power bar standing up on the right
+      this.land = !this.wide && w > h && h < 560;
+      document.documentElement.classList.toggle('land', this.land);
       document.documentElement.style.setProperty('--side', this.sideW + 'px');
       const cs = getComputedStyle(document.documentElement);
       this.safeTop = parseFloat(cs.getPropertyValue('--safe-t')) || 0;
       this.safeBottom = parseFloat(cs.getPropertyValue('--safe-b')) || 0;
+      this.safeRight = parseFloat(cs.getPropertyValue('--safe-r')) || 0;
+      this.landW = this.land ? 84 + this.safeRight : 0;
     }
     saveSettings() { LS.set('settings', this.settings); }
     packs() { return MG.PACKS.filter(p => !p.hidden); }
@@ -90,7 +109,7 @@
       const savedRoom = MG.Room && MG.net && MG.net.configured() ? MG.Room.saved() : null;
       const best = LS.get('best', {})[P.id];
       const par = P.holes.reduce((s, h) => s + h.par, 0);
-      const len = Math.round(P.holes.reduce((s, h, i) => s + MG.hole(P.id, i).length, 0) / 100);
+      const len = Math.round(P.holes.reduce((s, h, i) => s + MG.holeShape(P.id, i).length, 0) / 100);
       this.ui.clear();
       const root = this.ui.add(html`<div class="home">
         <div class="mtop"><div class="wordmark">MINI GOLF</div><div class="ibs">
@@ -102,7 +121,7 @@
             <button class="ib prev" aria-label="Previous course">${raw(IC.left)}</button>
             <div class="name"><span class="kicker">${P.difficulty}, ${P.kindLabel}</span><b>${P.name}</b></div>
             <button class="ib next" aria-label="Next course">${raw(IC.right)}</button></div>
-            <div class="dots">${raw(packs.map((p, i) => `<i class="${i === this.packIdx ? 'on' : ''}"></i>`).join(''))}</div>
+            <button class="allc">${raw(IC.grid)}<span>All courses</span><small>${this.packIdx + 1} of ${packs.length}</small></button>
           </div>
           <div class="stats"><div><span>HOLES</span><b>${P.holes.length}</b></div><div><span>PAR</span><b>${par}</b></div><div><span>LENGTH</span><b>${len} m</b></div><div><span>YOUR BEST</span><b>${best ? best.total + ' (' + MG.relPar(best.total - par) + ')' : 'None'}</b></div></div>
           <div class="seg modes" role="tablist">${raw(['normal', 'goofy', 'custom'].map(m => `<button role="tab" data-m="${m}" class="${this.mode === m ? 'on' : ''}">${m[0].toUpperCase() + m.slice(1)}</button>`).join(''))}</div>
@@ -121,6 +140,7 @@
       requestAnimationFrame(() => MG.drawMap(cv, P));
       root.querySelector('.prev').onclick = () => { this.packIdx = (this.packIdx - 1 + packs.length) % packs.length; LS.set('lastPack', this.packs()[this.packIdx].id); this.audio.ui('select'); this.home(); };
       root.querySelector('.next').onclick = () => { this.packIdx = (this.packIdx + 1) % packs.length; LS.set('lastPack', this.packs()[this.packIdx].id); this.audio.ui('select'); this.home(); };
+      root.querySelector('.allc').onclick = () => { this.audio.unlock(); this.audio.ui('open'); this.coursesScreen(); };
       root.querySelectorAll('.modes button').forEach(b => b.onclick = () => { this.mode = b.dataset.m; LS.set('lastMode', this.mode); this.audio.ui('select'); this.home(); });
       root.querySelector('.snd').onclick = () => { this.audio.unlock(); this.settings.muted = !this.settings.muted; this.saveSettings(); this.audio.apply(this.settings); this.home(); };
       root.querySelector('.set').onclick = () => this.settingsScreen();
@@ -147,6 +167,59 @@
       cv.parentElement.addEventListener('pointerup', e => { if (sx != null && Math.abs(e.clientX - sx) > 50) root.querySelector(e.clientX < sx ? '.next' : '.prev').click(); sx = null; });
     }
     _homeFrame() { /* the map is static; nothing to animate */ }
+
+    /* =================== all courses: a grid of cards =================== */
+    coursesScreen(filter) {
+      this.screen = 'courses';
+      const packs = this.packs(), best = LS.get('best', {});
+      filter = filter || this._cfilter || 'all';
+      this._cfilter = filter;
+      const show = packs.map((P, i) => ({ P, i })).filter(({ P }) => filter === 'all' || (filter === 'mini' ? P.holes[0].kind !== 'green' : P.holes[0].kind === 'green'));
+      const card = ({ P, i }) => {
+        const par = P.holes.reduce((s, h) => s + h.par, 0), b = best[P.id];
+        return html`<button class="ccard${i === this.packIdx ? ' on' : ''}" data-i="${i}" aria-label="${P.name}, ${P.difficulty}, ${P.kindLabel}">
+          <span class="thumb"><canvas data-p="${P.id}"></canvas></span>
+          <span class="cbody"><span class="kicker">${P.difficulty}, ${P.kindLabel}</span><b>${P.name}</b>
+          <span class="cline"><span>Par ${par}</span><span class="${b ? 'best' : 'none'}">${b ? 'Best ' + b.total + ' (' + MG.relPar(b.total - par) + ')' : 'Not played yet'}</span></span></span></button>`;
+      };
+      this.ui.clear();
+      const root = this.ui.add(html`<div class="screen courses"><div class="tbar"><button class="ib back" aria-label="Back">${raw(IC.back)}</button><h2>Courses</h2><span class="r">${packs.length} courses, ${packs.reduce((s, P) => s + P.holes.length, 0)} holes</span></div>
+        <div class="scroll"><div class="wrap wide">
+          <div class="seg cfilt" role="tablist">${raw([['all', 'All'], ['mini', 'Mini golf'], ['green', 'Putting greens']].map(([k, l]) => `<button role="tab" data-f="${k}" class="${filter === k ? 'on' : ''}">${l}</button>`).join(''))}</div>
+          <div class="cgrid">${show.map(card)}</div>
+        </div></div></div>`);
+      root.querySelector('.back').onclick = () => { this.audio.ui('back'); this.home(); };
+      root.querySelectorAll('.cfilt button').forEach(b => b.onclick = () => { this.audio.ui('select'); this.coursesScreen(b.dataset.f); });
+      root.querySelectorAll('.ccard').forEach(b => b.onclick = () => {
+        this.packIdx = +b.dataset.i; LS.set('lastPack', packs[this.packIdx].id);
+        this.audio.ui('press'); this.home();
+      });
+      // thumbnails draw as they scroll into view, a few per frame, and are kept for next time
+      const thumbs = this._thumbs || (this._thumbs = new Map());
+      const queue = [];
+      const drawOne = cv => {
+        const P = MG.packById(cv.dataset.p), w = cv.clientWidth, h = cv.clientHeight, key = P.id + ':' + w + 'x' + h;
+        const hit = thumbs.get(key);
+        if (hit) { cv.width = hit.width; cv.height = hit.height; cv.getContext('2d').drawImage(hit, 0, 0); return; }
+        MG.drawMap(cv, P, { lite: true });
+        const c2 = document.createElement('canvas'); c2.width = cv.width; c2.height = cv.height; c2.getContext('2d').drawImage(cv, 0, 0);
+        thumbs.set(key, c2);
+      };
+      const pump = () => {
+        if (this.screen !== 'courses') return;
+        const t0 = performance.now();
+        while (queue.length && performance.now() - t0 < 12) drawOne(queue.shift());
+        if (queue.length) requestAnimationFrame(pump);
+      };
+      const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => {
+        for (const e of es) if (e.isIntersecting) { io.unobserve(e.target); queue.push(e.target); }
+        if (queue.length) requestAnimationFrame(pump);
+      }, { root: root.querySelector('.scroll'), rootMargin: '200px' }) : null;
+      root.querySelectorAll('.ccard canvas').forEach(cv => { if (io) io.observe(cv); else queue.push(cv); });
+      if (!io) requestAnimationFrame(pump);
+      const on = root.querySelector('.ccard.on');
+      if (on) requestAnimationFrame(() => on.scrollIntoView({ block: 'nearest' }));
+    }
 
     friendsMenu(P) {
       if (MG.net && MG.net.secretKey && MG.net.secretKey()) {
@@ -318,6 +391,22 @@
       this.nextHole();
     }
 
+    // Quitting while a holed (or picked-up) card is still showing: the hole counts, and the save starts at the next one.
+    _bankPending(S) {
+      const r = this.round;
+      if (!S || !S.pending || S.done || !r || !r.solo) return false;
+      const res = S.pending, L = S.L;
+      S.pending = null;
+      r.scores[r.idx] = { strokes: res.strokes, par: L.par, bonus: res.picked ? 0 : res.bonus || 0, picked: !!res.picked, curse: S.cfg.curse || null, id: L.id, name: L.name };
+      if (res.longest) r.stats.longest = Math.max(r.stats.longest, res.longest);
+      r.idx += 1;
+      if (r.c.kind === 'endless' && r.idx >= r.c.holes.length) r.c.holes.push(...this._dealHoles(Object.assign({}, r.c, { seed: (r.c.seed + r.idx * 31337) >>> 0 })));
+      if (this.session) { this.session.leave(); this.session = null; }
+      if (r.idx >= r.c.holes.length) { this.endRound(); return true; }   // that was the last hole: show the card
+      this._saveSolo();
+      return false;
+    }
+
     nextHole() {
       const r = this.round;
       r.idx += 1;
@@ -409,35 +498,52 @@
         sheet.querySelector('.go').onclick = () => { this.audio.unlock(); this.audio.ui('press'); S.toAim(); };
         return;
       }
-      // HUD
+      // HUD. Rooms add a reaction button (and Scores on a phone) when the top bar has the width for them.
+      const roomy = window.innerWidth - (this.wide ? this.sideW : 0) >= 480;
       const hud = this.ui.add(html`<div class="hud"><button class="ib pz" aria-label="Menu">${raw(IC.pause)}</button>
         <div class="st"><span>HOLE</span><b>${holeOf}</b></div><div class="st"><span>PAR</span><b>${L.par}</b></div>
         <div class="st"><span>STROKES</span><b class="strokes">${S.strokes}</b></div>
         ${S.shotClock ? html`<div class="st"><span>CLOCK</span><b class="clockv">${Math.ceil(S.shotLeft)}</b></div>` : ''}
         <div class="st to"><span>TO THE HOLE</span><b class="dist">${MG.fmtM(S.distToCup())}</b></div>
-        <div class="tools"><button class="ib rd" aria-label="Read the green" aria-pressed="${!!S.showRead}" style="color:${S.showRead ? 'var(--accent)' : 'var(--text)'}">${raw(IC.contour)}</button></div></div>`);
+        <div class="tools">${this.room && roomy ? html`<button class="ib rx" aria-label="Send a reaction">${raw(IC.react)}</button>${!this.wide ? html`<button class="ib sc" aria-label="Scores">${raw(IC.scores)}</button>` : ''}` : ''}<button class="ib rd" aria-label="Read the green" aria-pressed="${!!S.showRead}" style="color:${S.showRead ? 'var(--accent)' : 'var(--text)'}">${raw(IC.contour)}</button></div></div>`);
       hud.querySelector('.pz').onclick = () => this.pauseMenu();
+      if (this.room && roomy) {
+        hud.querySelector('.rx').onclick = () => this.room.reactMenu();
+        const scb = hud.querySelector('.sc'); if (scb) scb.onclick = () => this.room.scoresSheet();
+      }
+      if (this.room && !roomy) {
+        // a phone held upright has no room in the top bar: reactions sit bottom left (by the thumb), scores open from the friend chips
+        const f = this.ui.add(html`<button class="rxf" aria-label="Send a reaction">${raw(IC.react)}</button>`);
+        f.onclick = e => { e.stopPropagation(); this.room.reactMenu(); };
+      }
       hud.querySelector('.rd').onclick = () => { S.showRead = !S.showRead; this.audio.ui('select'); this.playUI(S); };
       const chips = [];
       if (curse) chips.push(html`<div class="chip curse">${raw(IC[S.cfg.curse])}${curse.name}${S.cfg.curseBonus ? html`<small>-${S.cfg.curseBonus}</small>` : ''}</div>`);
-      if (this.room && !this.wide) chips.push(...this.room.chips());
-      if (chips.length) this.ui.add(html`<div class="chips pass">${chips}</div>`);
+      if (this.room && !this.wide) chips.push(...this.room.chips(!roomy));
+      if (chips.length) {
+        const ch = this.ui.add(html`<div class="chips${this.room && !this.wide ? ' tap' : ' pass'}" data-all="${this.room && !roomy ? 1 : 0}"${this.room && !this.wide ? raw(' role="button" aria-label="All scores"') : ''}>${chips}</div>`);
+        if (this.room && !this.wide) ch.onclick = () => this.room.scoresSheet();
+      }
       if (ph === 'aim' || ph === 'lagwait') {
         const P = 0;
         const pw = this.ui.add(html`<div class="power"><div class="row"><b class="pv">${Math.round(P * 100)}%</b><span class="flat">${this._flatText(S, P)}</span>
           <span class="last">${S.lastPower != null ? 'Last putt ' + Math.round(S.lastPower * 100) + '%' : ''}</span></div>
-          <div class="gauge"><div class="fill" style="width:${P * 100}%"></div>${S.lastPower != null ? html`<div class="lastmark" style="left:${S.lastPower * 100}%"></div>` : ''}</div>
-          ${S.cfg.timingStrip && L.movers.length ? html`<div class="trow"><span class="tl">Timing</span><span class="tval">Aim to see the gap</span></div><div class="timing"></div>` : ''}
+          <div class="gauge" style="--p:${P}"><div class="fill" style="width:${P * 100}%"></div>${S.lastPower != null ? html`<div class="lastmark" style="left:${S.lastPower * 100}%;--lp:${S.lastPower}"></div>` : ''}</div>
+          ${S.cfg.timingStrip && (L.movers.length || L.zones.some(z => z.type === 'gust' || z.sway)) ? html`<div class="trow"><span class="tl">Timing</span><span class="tval">Aim to see the gap</span></div><div class="timing"></div>` : ''}
           <div class="hint">${raw(ph === 'lagwait' ? IC.lag : IC.hand)}<span>${ph === 'lagwait' ? 'Lag ball: leaving half a second late' : this.device() === 'phone' ? 'Drag back from anywhere, let go to putt. Slide back to cancel.' : 'Drag back and let go to putt. Arrow keys and Space work too.'}</span>
           ${r.mulligans > 0 && S.before && !this.room ? html`<button class="btn mull" style="height:32px;margin-left:auto;font-size:14px;padding:0 10px">${raw(IC.undo)}Take it back (${r.mulligans})</button>` : ''}</div></div>`);
         const mb = pw.querySelector('.mull');
         if (mb) mb.onclick = () => { if (S.mulligan()) { r.mulligans -= 1; this.audio.ui('back'); this.playUI(S); } };
-        this._powerEls = { v: pw.querySelector('.pv'), fill: pw.querySelector('.fill'), flat: pw.querySelector('.flat'), tv: pw.querySelector('.tval'), strip: pw.querySelector('.timing') };
+        this._powerEls = { v: pw.querySelector('.pv'), fill: pw.querySelector('.fill'), gauge: pw.querySelector('.gauge'), flat: pw.querySelector('.flat'), tv: pw.querySelector('.tval'), strip: pw.querySelector('.timing') };
       } else this._powerEls = null;
-      if (ph === 'roll') this.ui.add(html`<div class="lowbar status pass"><span>${S.shot && S.shot.nudge ? 'Knocked by a moving part' : 'Rolling'}</span><span>Putt <b>${S.strokes}</b></span></div>`);
+      if (ph === 'roll') this.ui.add(html`<div class="lowbar status pass"><span>${S.shot && S.shot.nudge ? KNOCK[S.shot.by] || KNOCK.mover : 'Rolling'}</span><span>Putt <b>${S.strokes}</b></span></div>`);
+      if (ph === 'aim' || ph === 'lagwait' || ph === 'roll') this._zoomUI(S);
+      else this._placeZoom();
       if (ph === 'water') {
-        const wname = /creek|stream|river/i.test(L.def.waterName || L.hint) ? 'creek' : 'water';
-        this.ui.add(html`<div class="center"><div class="card"><div class="kicker">${raw(IC.splash)}</div><div class="pen" style="font-size:28px;font-weight:700;margin-top:4px">In the ${wname}</div>
+        const lava = S.hazard === 'lava', gap = S.hazard === 'gap';
+        const wname = lava ? 'lava' : /creek|stream|river|channel/i.test(L.def.waterName || L.hint) ? 'creek' : /sea|surf|lagoon/i.test(L.def.waterName || '') ? 'sea' : 'water';
+        const title = gap ? GAP_NAME[S.cfg.theme] || 'Over the edge' : 'In the ' + wname;
+        this.ui.add(html`<div class="center"><div class="card"><div class="kicker">${raw(lava ? IC.lava : gap ? IC.fall : IC.splash)}</div><div class="pen" style="font-size:28px;font-weight:700;margin-top:4px">${title}</div>
           <p>One stroke added. ${c.water === 'drop' ? 'You drop by where it went in.' : 'You play again from where you hit. That spot is marked.'}</p></div></div>`);
       }
       if (ph === 'picked') this.ui.add(html`<div class="center"><div class="card"><div class="kicker">Stroke limit</div><h3>Picked up</h3><p>The hole counts as ${S.cfg.strokeLimit}. On to the next.</p></div></div>`);
@@ -446,7 +552,7 @@
 
     _flatText(S, p) {
       if (p <= 0.005) return '';
-      const d = flatRoll(p, S.world.stimp);
+      const d = flatRoll(p, S.world.stimp, 1, S.world.g);
       return 'rolls ' + MG.fmtM(d) + ' on the flat';
     }
 
@@ -455,16 +561,55 @@
       if (!E) return;
       E.v.textContent = Math.round(p * 100) + '%';
       E.fill.style.width = (p * 100) + '%';
+      if (E.gauge) E.gauge.style.setProperty('--p', p.toFixed(4));
       E.flat.textContent = this._flatText(S, p);
       if (E.strip) {
         const a = S.aim && S.aim.active ? (S.aim.shown || S.aim) : S.keyAim;
         const T = p > 0.02 ? S.timing(a.angle, p) : null;
-        if (!T) { E.tv.textContent = p > 0.02 ? 'Does not reach the moving part' : 'Aim to see the gap'; E.strip.innerHTML = ''; }
+        if (!T) { E.tv.textContent = p > 0.02 ? 'Does not reach anything that moves' : 'Aim to see the gap'; E.strip.innerHTML = ''; }
         else {
-          E.tv.textContent = 'Gets there in ' + T.arrive.toFixed(1) + ' s, ' + (T.gap ? 'gap open' : 'blocked');
+          const state = T.kind === 'jet' ? (T.gap ? 'no jet' : 'jet on') : T.kind === 'gust' ? (T.gap ? 'calm' : 'windy')
+            : T.kind === 'deck' ? (T.tip === 'level' ? 'deck level' : 'deck tips ' + T.tip) : (T.gap ? 'gap open' : 'blocked');
+          E.tv.textContent = 'Gets there in ' + T.arrive.toFixed(1) + ' s, ' + state;
           E.strip.innerHTML = T.wins.map(([a, b]) => `<i class="win" style="left:${a * 100}%;width:${(b - a) * 100}%"></i>`).join('') + `<i class="arr" style="left:${T.at * 100}%"></i>`;
         }
       }
+    }
+
+    /* zoom buttons: right edge, just above the power bar (beside it when the phone is sideways) */
+    _zoomUI(S) {
+      const z = this.ui.add(html`<div class="zoom" role="group" aria-label="Zoom">
+        <button class="zb toball" aria-label="Back to my ball" title="Back to my ball (C)"${S.manualCam ? '' : raw(' hidden')}>${raw(IC.toball)}</button>
+        <button class="zb zi" aria-label="Zoom in" title="Zoom in (+)">${raw(IC.zin)}</button>
+        <button class="zb zo" aria-label="Zoom out" title="Zoom out (-)">${raw(IC.zout)}</button>
+        <button class="zb wh" aria-label="See the whole hole" title="Whole hole (F)">${raw(IC.whole)}</button></div>`);
+      const on = (sel, fn) => { z.querySelector(sel).onclick = e => { e.stopPropagation(); this.audio.ui('select'); fn(); }; };
+      on('.zi', () => S.zoomBy(1.5)); on('.zo', () => S.zoomBy(1 / 1.5)); on('.wh', () => S.wholeHole()); on('.toball', () => S.backToBall());
+      this._placeZoom();
+      if (!this.settings.zoomHint && S.phase === 'aim' && !S.cfg.practice) {
+        this.settings.zoomHint = true; this.saveSettings();
+        setTimeout(() => { if (this.session === S) this.ui.toast(this.device() === 'phone' ? 'Pinch, double-tap, or use the + and − buttons to zoom' : 'Scroll, double-click, or use the + and − buttons to zoom', 4200); }, 900);
+      }
+    }
+    // Floating buttons (zoom on the right, reactions on the left) sit just above whatever panel is at the bottom.
+    _placeZoom() {
+      const power = document.querySelector('#ui .power');
+      const beside = this.land && !!power;          // sideways: the power bar stands on the right, so sit next to it
+      let low = 0;
+      for (const e of document.querySelectorAll('#ui .power, #ui .lowbar, #ui .pace, #ui .waitcard, #ui .sheetb')) {
+        if (beside && e === power) continue;
+        low = Math.max(low, window.innerHeight - e.getBoundingClientRect().top);
+      }
+      const bottom = low ? Math.round(low + 12) + 'px' : 'calc(12px + var(--safe-b))';
+      const z = document.querySelector('#ui .zoom');
+      if (z) { z.classList.toggle('beside', beside); z.style.bottom = bottom; }
+      const f = document.querySelector('#ui .rxf');
+      if (f) f.style.bottom = bottom;
+    }
+    camUI(S) {
+      if (this.session !== S) return;
+      const b = document.querySelector('#ui .zoom .toball');
+      if (b) b.hidden = !S.manualCam;
     }
 
     hudTick(S) {
@@ -476,6 +621,9 @@
       const ck = document.querySelector('.hud .clockv'); if (ck) ck.textContent = Math.max(0, Math.ceil(S.shotLeft));
       if (S.phase === 'aim' && S.keyAim.on) this.powerUI(S, S.keyAim.power);
       if (this.room && this.wide) this.room.sideTick && this.room.sideTick();
+      if (this.room && !this.wide) this.room.phoneTick && this.room.phoneTick();
+      const pc = this.wide && document.querySelector('#ui .side .pcount');
+      if (pc) { const r = this.round, t = r.scores.filter(Boolean).length + ' of ' + r.c.holes.length + ' holes'; if (pc.textContent !== t) pc.textContent = t; }
     }
 
     _maxGrade(L) {
@@ -514,7 +662,7 @@
       const side = this.ui.add(html`<div class="side"><div class="kicker">${r.title}</div>
         <div class="minihead"><b>Hole ${r.idx + 1}: ${L.name}</b><span class="kicker">PAR ${L.par}</span></div>
         <p class="note" style="margin-top:6px">${L.hint}</p>
-        <div class="minihead"><b>${this.room ? 'Players' : 'Your round'}</b><span class="kicker">${r.scores.filter(Boolean).length} of ${c.holes.length} holes</span></div>
+        <div class="minihead"><b>${this.room ? 'Players' : 'Your round'}</b><span class="kicker pcount">${r.scores.filter(Boolean).length} of ${c.holes.length} holes</span></div>
         <div class="plist"></div>
         <div class="keys">Drag back to putt. Arrow keys aim and set power, Space putts. R shows the slopes, C recentres, Esc opens the menu. Two fingers or the mouse wheel look around.</div></div>`);
       const list = side.querySelector('.plist');
@@ -534,7 +682,7 @@
       if (this.room) {
         rows.push(...this.room.menuRows());
       } else if (r) {
-        rows.push({ icon: 'door', title: 'Save and quit', sub: 'Pick it up later from the course map', on: () => { if (S && S.phase === 'aim') this._saveSolo(S.snapshot()); this.quitRound(); } });
+        rows.push({ icon: 'door', title: 'Save and quit', sub: 'Pick it up later from the course map', on: () => { if (S && S.phase === 'aim') this._saveSolo(S.snapshot()); if (this._bankPending(S)) return; this.quitRound(); } });
       }
       this.ui.menu('Paused', rows);
     }
@@ -557,7 +705,7 @@
       const tips = [
         ['Drag back to putt', 'Put a finger anywhere, pull back away from the hole and let go. The further you pull, the harder the putt.'],
         ['Slide back to cancel', 'Changed your mind? Slide back to where you started before you let go.'],
-        ['Two fingers to look', 'Pinch and drag with two fingers to look around the green. On a laptop, use the mouse wheel.'],
+        ['Zoom and look around', 'Pinch, double-tap, or use the + and − buttons on the right. Drag with two fingers to move the view. On a laptop, use the mouse wheel.'],
       ];
       let tip = 0;
       const keep = this.round;
@@ -602,7 +750,8 @@
       const n = c.holes.length, show = Math.min(n, 9);
       const chunks = [];
       for (let s = 0; s < n; s += 9) chunks.push([s, Math.min(n, s + 9)]);
-      const cell = (x, par) => !x ? '<span class="s x">-</span>' : `<span class="s${x.strokes - x.bonus < par ? ' u' : x.strokes - x.bonus > par ? ' o' : ''}">${x.picked ? x.strokes + '*' : x.strokes - x.bonus}</span>`;
+      const cell = (x, par) => !x ? '<span class="s x">-</span>' : `<span class="s${x.strokes - x.bonus < par ? ' u' : x.strokes - x.bonus > par ? ' o' : ''}${x.ns ? ' ns' : ''}"${x.ns ? ' title="Not seen going in on this device"' : ''}>${x.picked ? x.strokes + '*' : x.strokes - x.bonus}</span>`;
+      const anyNs = players.some(p => p.scores.some(x => x && x.ns));
       const tables = chunks.map(([a, b]) => `<table class="card"><tr><th class="nm">HOLE</th>${pars.slice(a, b).map((_, i) => `<th>${a + i + 1}</th>`).join('')}<th class="tt">TOT</th></tr>
         <tr class="par"><td class="nm">Par</td>${pars.slice(a, b).map(p => `<td>${p}</td>`).join('')}<td class="tt">${pars.slice(a, b).reduce((s, x) => s + x, 0)}</td></tr>
         ${ranked.map(p => `<tr class="pl"><td class="nm" style="color:${p.color}">${esc(p.name)}</td>${pars.slice(a, b).map((par, i) => `<td>${cell(p.scores[a + i], par)}</td>`).join('')}<td class="tt">${p.scores.slice(a, b).reduce((s, x) => s + (x ? x.strokes - (x.bonus || 0) : 0), 0)}</td></tr>`).join('')}</table>`).join('');
@@ -614,10 +763,12 @@
           <div class="kicker">${roomData && roomData.still && roomData.still.length ? 'Still playing: ' + roomData.still.join(', ') : 'End of the round'}</div>
           ${raw(ranked.map((p, i) => `<div class="rank"><span class="n">${i + 1}</span><i class="dot" style="background:${p.color}"></i><b>${esc(p.name)}${p.me && p.name.toLowerCase() !== 'you' ? ' <small>you</small>' : ''}${played(p) < n ? ` <small>${played(p)} of ${n} holes</small>` : ''}</b><span class="tot">${tot(p)}</span><span class="rel">${MG.relPar(tot(p) - parPlayed(p))}</span></div>`).join(''))}
           <div class="cardwrap">${raw(tables)}</div>
-          <div class="cardkey"><span><i class="c"></i>Under par</span><span><i class="q"></i>Over par</span><span>* picked up</span></div>
+          <div class="cardkey"><span><i class="c"></i>Under par</span><span><i class="q"></i>Over par</span><span>* picked up</span>${anyNs ? raw('<span><i class="d"></i>Not seen going in</span>') : ''}</div>
+          ${anyNs ? html`<p class="note">A marked score is one this device did not see go in when it replayed that player's putts. It can be a lost connection, or a score that was sent by hand.</p>` : ''}
           <div class="stats3"><div><b>${r.stats.putts}</b><small>putts</small></div><div><b>${MG.fmtM(r.stats.longest || 0)}</b><small>longest putt holed</small></div><div><b>${best >= 0 ? best + 1 : '-'}</b><small>best hole${best >= 0 ? ', ' + esc(me.scores[best].name) : ''}</small></div></div>
         </div></div>
-        <div class="botbar"><button class="btn home2">Course map</button><button class="btn primary again">${raw(IC.again)}${roomData ? 'Rematch' : 'Play again'}</button></div></div>`);
+        <div class="botbar">${roomData ? html`<button class="btn sq rx" aria-label="Send a reaction">${raw(IC.react)}</button>` : ''}<button class="btn home2">Course map</button><button class="btn primary again">${raw(IC.again)}${roomData ? 'Rematch' : 'Play again'}</button></div></div>`);
+      const rxb = root.querySelector('.botbar .rx'); if (rxb) rxb.onclick = () => this.room && this.room.reactMenu();
       root.querySelector('.tohome').onclick = () => (this.room ? this.room.leave() : this.home());
       root.querySelector('.home2').onclick = () => (this.room ? this.room.leave() : this.home());
       root.querySelector('.again').onclick = () => {
@@ -671,20 +822,27 @@
 
     /* =================== custom round =================== */
     customScreen(base, forRoom) {
-      const c = this._config(Object.assign({ mode: 'normal' }, LS.get('custom', {}), base));
+      const saved = LS.get('custom', {});
+      // courses added since this setup was saved start ticked. Setups saved before update 3 don't say which
+      // courses they knew, so they count as knowing the first five.
+      if (Array.isArray(saved.packs)) {
+        const known = Array.isArray(saved.known) ? saved.known : ['parkland', 'seaside', 'canyon', 'alpine', 'classic'];
+        saved.packs = saved.packs.concat(this.packs().map(p => p.id).filter(id => !known.includes(id) && !saved.packs.includes(id)));
+      }
+      const c = this._config(Object.assign({ mode: 'normal' }, saved, base));
       if (base.kind) c.kind = base.kind;
       if (base.pack) c.pack = base.pack;
       const packs = this.packs();
       this.ui.clear();
       const draw = () => {
-        const segv = (key, opts, val, sub) => `<div class="set"><span>${sub[0]}${sub[1] ? `<small>${sub[1]}</small>` : ''}</span><div class="seg" data-k="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(val) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+        const segv = (key, opts, val, sub) => `<div class="set"><span>${sub[0]}${sub[1] ? `<small>${sub[1]}</small>` : ''}</span><div class="seg${opts.length > 6 ? ' multi' : ''}" data-k="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(val) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
         const g = c.goofy;
         this.ui.clear();
         const root = this.ui.add(html`<div class="screen"><div class="tbar"><button class="ib back" aria-label="Back">${raw(IC.back)}</button><h2>${forRoom ? 'Room settings' : 'Custom round'}</h2></div>
           <div class="scroll"><div class="wrap">
             <div class="kicker grp">Holes</div>
             ${raw(segv('kind', [['pack', 'One course'], ['random', 'Random'], ['endless', 'Endless']], c.kind, ['Holes from']))}
-            ${raw(c.kind === 'pack' ? segv('pack', packs.map(p => [p.id, p.name.split(' ')[0]]), c.pack, ['Course']) : '')}
+            ${raw(c.kind === 'pack' ? segv('pack', packs.map(p => [p.id, p.short || p.name.split(' ')[0]]), c.pack, ['Course']) : '')}
             ${raw(c.kind === 'random' ? `<div class="set"><span>Courses to deal from<small>Random deals one hole per slot</small></span></div><div class="packticks">${packs.map(p => `<button data-p="${p.id}" class="${c.packs.includes(p.id) ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>` : '')}
             ${raw(c.kind !== 'pack' ? segv('holesN', [[3, '3'], [6, '6'], [9, '9'], [18, '18']], c.holesN, ['Number of holes']) : '')}
             ${raw(c.kind === 'endless' ? segv('diff', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']], c.diff, ['Difficulty']) + segv('length', [['short', 'Short'], ['medium', 'Medium'], ['long', 'Long']], c.length, ['Hole length']) + segv('slopes', [['gentle', 'Gentle'], ['medium', 'Medium'], ['wild', 'Wild']], c.slopes, ['Slopes']) + segv('kinds', [['mini', 'Mini golf'], ['green', 'Greens'], ['both', 'Both']], c.kinds, ['Hole type']) + segv('mechanics', [[true, 'On'], [false, 'Off']], c.mechanics, ['Moving parts']) : '')}
@@ -725,7 +883,7 @@
           this.audio.unlock(); this.audio.ui('press');
           c.mode = c.goofy.holes === 'off' ? 'normal' : 'goofy';
           if (!c.seedTyped) c.seed = (Math.random() * 1e9) | 0;
-          LS.set('custom', { kind: c.kind, packs: c.packs, holesN: c.holesN, diff: c.diff, length: c.length, slopes: c.slopes, kinds: c.kinds, mechanics: c.mechanics, stimp: c.stimp, limit: c.limit, water: c.water, gimme: c.gimme, mulligans: c.mulligans, aimGuide: c.aimGuide, goofy: c.goofy, shotClock: c.shotClock, pace: c.pace });
+          LS.set('custom', { kind: c.kind, packs: c.packs, known: packs.map(p => p.id), holesN: c.holesN, diff: c.diff, length: c.length, slopes: c.slopes, kinds: c.kinds, mechanics: c.mechanics, stimp: c.stimp, limit: c.limit, water: c.water, gimme: c.gimme, mulligans: c.mulligans, aimGuide: c.aimGuide, goofy: c.goofy, shotClock: c.shotClock, pace: c.pace });
           if (forRoom) return forRoom(c);
           this.startSolo(c);
         };
