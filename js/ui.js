@@ -45,6 +45,7 @@
     lava: '<svg class="i" viewBox="0 0 24 24"><ellipse cx="12" cy="17" rx="8.5" ry="3"/><circle cx="10.5" cy="16.4" r="1.3"/><path d="M8.5 11.5c-1-1.4 1-2.6 0-4M12.5 11c-1-1.6 1.1-2.9 0-4.6M16.2 11.5c-1-1.4 1-2.6 0-4"/></svg>',
     contour: '<svg class="i" viewBox="0 0 24 24"><path d="M3 16c3-3 6-3 9-1s6 2 9-1"/><path d="M3 11c3-3 6-3 9-1s6 2 9-1"/><path d="M3 6c3-3 6-3 9-1s6 2 9-1" opacity=".55"/></svg>',
     arrowDown: '<svg class="i" viewBox="0 0 24 24"><path d="M7 9l5 5 5-5"/></svg>',
+    road: '<svg class="i" viewBox="0 0 24 24"><path d="M5 20V9.5C5 7 6.8 5.5 9 5.5s4 1.5 4 4v5c0 2.5 1.6 4 3.5 4S20 17 20 14.5V4"/><circle cx="5" cy="20" r="1.2" fill="currentColor"/><path d="M20 4l-3 1.6V2.6z" fill="currentColor"/></svg>',
     infinity: '<svg class="i" viewBox="0 0 24 24"><path d="M6.5 15.5c-2 0-3.5-1.6-3.5-3.5s1.5-3.5 3.5-3.5c3.5 0 7.5 7 11 7 2 0 3.5-1.6 3.5-3.5s-1.5-3.5-3.5-3.5c-3.5 0-7.5 7-11 7"/></svg>',
     practice: '<svg class="i" viewBox="0 0 24 24"><ellipse cx="12" cy="15" rx="8.5" ry="4.5"/><circle cx="12" cy="15" r="1.4"/><path d="M12 15V4.5l4.5 2-4.5 2"/></svg>',
     eye: '<svg class="i" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>',

@@ -298,7 +298,7 @@
   function frameFor(L, maxPix) {
     const b = L.bbox, m = 150;
     const rect = { x: Math.floor(b.minx - m), y: Math.floor(b.miny - m), w: Math.ceil(b.maxx - b.minx + 2 * m), h: Math.ceil(b.maxy - b.miny + 2 * m) };
-    const res = clamp(Math.sqrt(maxPix / (rect.w * rect.h)), 0.8, 2.6);
+    const res = clamp(Math.sqrt(maxPix / (rect.w * rect.h)), maxPix > 3e6 ? 1.35 : 1.15, 2.6);   // long holes stay sharp when you zoom in
     return { rect, res, W: Math.ceil(rect.w * res), H: Math.ceil(rect.h * res) };
   }
 

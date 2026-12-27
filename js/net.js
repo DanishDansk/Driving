@@ -359,7 +359,7 @@
     _q(fn, args, then, keepTrying) {
       this.queue = this.queue.then(async () => {
         for (let i = 0; ; i++) {
-          try { const a = await net.rpc(fn, args); if (then) then(a, null); return; }
+          try { const a = await net.rpc(fn, typeof args === 'function' ? args() : args); if (then) then(a, null); return; }
           catch (e) {
             if (e.code === 'net' && (i < 3 || keepTrying) && !this.dead) { await sleep(Math.min(10000, 1500 * (i + 1))); continue; }
             console.warn('room', fn, e.message);
@@ -649,12 +649,12 @@
     strike(shot) {
       if (shot.nudge) return;
       const r = this.app.round, idx = r.idx;
-      const n = (this.sent[idx] || 0) + 1;
-      this.sent[idx] = n;
       const curse = r.curses[idx] || null;
-      if (n === 1 && curse && !this.curseSent[idx]) this.pickCurse(idx, curse);
-      this._q('mg_putt', { p_code: this.code, p_hole: idx, p_n: n, p_fx: shot.from[0], p_fy: shot.from[1], p_a: shot.angle, p_p: shot.power, p_t0: shot.t0 },
-        a => { if (a && a !== 'ok') console.warn('room: putt', n, 'not taken'); });
+      if (curse && !this.curseSent[idx]) this.pickCurse(idx, curse);
+      // The room numbers my putts 1, 2, 3 on each hole and takes only the next one. A putt lost to a signal drop
+      // must not use up a number, or every later putt on this hole would be refused (long holes take many putts).
+      this._q('mg_putt', () => ({ p_code: this.code, p_hole: idx, p_n: (this.sent[idx] || 0) + 1, p_fx: shot.from[0], p_fy: shot.from[1], p_a: shot.angle, p_p: shot.power, p_t0: shot.t0 }),
+        a => { if (a === 'ok') this.sent[idx] = (this.sent[idx] || 0) + 1; else if (a) console.warn('room: putt not taken'); });
     }
     holeDone(idx, rec) {
       const app = this.app, r = app.round;

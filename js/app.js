@@ -64,8 +64,8 @@
       document.addEventListener('visibilitychange', () => { if (document.hidden) this.audio.suspend(); else this.audio.resume(); });
       let last = performance.now();
       const loop = now => {
-        const dt = Math.min(0.1, (now - last) / 1000); last = now;
-        if (this.session && !this.session.done) this.session.update(dt, now);
+        const gap = now - last, dt = Math.min(0.1, gap / 1000); last = now;
+        if (this.session && !this.session.done) { this.session.update(dt, now); this._pace(gap); }
         else if (this.screen === 'home') this._homeFrame(dt, now);
         if (this.net) this.net.tick(now);
         requestAnimationFrame(loop);
@@ -98,6 +98,19 @@
     // course clock: seconds since the round began (rooms override this with the server's clock)
     clock() { return (performance.now() - this.clockBase) / 1000 + this.clockOffset; }
 
+    // Slow phone: when play stays under about 33 frames a second for three seconds, draw fewer pixels (2x, then 1.5x, then 1x).
+    _pace(ms) {
+      const R = this.renderer;
+      if (ms > 250 || !R.layer || document.hidden) { this._slow = 0; this._paceN = 0; return; }
+      this._paceN = (this._paceN || 0) + 1;
+      if (this._paceN < 30) return;                       // let a new hole settle first
+      this._slow = Math.max(0, (this._slow || 0) + (ms > 30 ? ms : -2 * ms));
+      if (this._slow > 3000 && R.dpr > 1) {
+        R.cap = R.dpr > 1.5 ? 1.5 : 1; R.resize();
+        this._slow = 0; this._paceN = -90;
+      }
+    }
+
     /* =================== home: the course map =================== */
     home() {
       this.screen = 'home';
@@ -107,7 +120,7 @@
       this.audio.setPack(P.theme, 'menu');
       const save = LS.get('solo', null);
       const savedRoom = MG.Room && MG.net && MG.net.configured() ? MG.Room.saved() : null;
-      const best = LS.get('best', {})[P.id];
+      const best = this.bests()[P.id];
       const par = P.holes.reduce((s, h) => s + h.par, 0);
       const len = Math.round(P.holes.reduce((s, h, i) => s + MG.holeShape(P.id, i).length, 0) / 100);
       this.ui.clear();
@@ -130,8 +143,9 @@
             ${save ? html`<button class="rowbtn primary resume">${raw(IC.play)}<span class="t"><b>Resume round</b><small>${save.title}, hole ${save.idx + 1} of ${save.holes.length}</small></span>${raw(IC.chevR)}</button>` : ''}
             <button class="rowbtn ${save ? '' : 'primary'} solo">${raw(IC.person)}<span class="t"><b>${this.mode === 'custom' ? 'Set up a custom round' : 'Play solo'}</b><small>${this.mode === 'custom' ? 'Holes, green speed, rules, curses' : P.name + ', ' + P.holes.length + ' holes'}</small></span>${raw(IC.chevR)}</button>
             <button class="rowbtn friends">${raw(IC.people)}<span class="t"><b>Play with friends</b><small>${savedRoom ? 'Room ' + savedRoom.code + ' is still open' : 'Start a room or join one with a code'}</small></span>${raw(IC.chevR)}</button>
-            <div class="two">
+            <div class="two three">
               <button class="rowbtn random">${raw(IC.dice)}<span class="t"><b>Random 9</b><small>From every course</small></span></button>
+              <button class="rowbtn long9">${raw(IC.road)}<span class="t"><b>Long 9</b><small>Par 4 to 6 only</small></span></button>
               <button class="rowbtn endless">${raw(IC.infinity)}<span class="t"><b>Endless</b><small>New holes forever</small></span></button>
             </div>
           </div>
@@ -156,6 +170,11 @@
         if (this.mode === 'custom') return this.customScreen({ kind: 'random' });
         this.startSolo(this._config({ kind: 'random', mode: this.mode }));
       };
+      root.querySelector('.long9').onclick = () => {
+        this.audio.unlock();
+        if (this.mode === 'custom') return this.customScreen({ kind: 'random', set: 'long' });
+        this.startSolo(this._config({ kind: 'random', set: 'long', mode: this.mode }));
+      };
       root.querySelector('.endless').onclick = () => {
         this.audio.unlock();
         if (this.mode === 'custom') return this.customScreen({ kind: 'endless', pack: P.id });
@@ -171,7 +190,7 @@
     /* =================== all courses: a grid of cards =================== */
     coursesScreen(filter) {
       this.screen = 'courses';
-      const packs = this.packs(), best = LS.get('best', {});
+      const packs = this.packs(), best = this.bests();
       filter = filter || this._cfilter || 'all';
       this._cfilter = filter;
       const show = packs.map((P, i) => ({ P, i })).filter(({ P }) => filter === 'all' || (filter === 'mini' ? P.holes[0].kind !== 'green' : P.holes[0].kind === 'green'));
@@ -244,7 +263,7 @@
     _config(o) {
       const s = this.settings;
       const c = Object.assign({
-        kind: 'pack', pack: 'parkland', packs: this.packs().map(p => p.id), mode: 'normal', holesN: 9, seed: (Math.random() * 1e9) | 0,
+        kind: 'pack', pack: 'parkland', packs: this.packs().map(p => p.id), mode: 'normal', holesN: 9, set: 'all', seed: (Math.random() * 1e9) | 0,
         stimp: 244, limit: 4, water: 'replay', gimme: 0, mulligans: 0, aimGuide: s.aimGuide, timing: true,
         goofy: { holes: 'all', who: 'pick', allowed: CURSE_ORDER.slice(), bonus: true, friend: true },
         diff: 'medium', length: 'medium', slopes: 'medium', kinds: 'both', shotClock: 0, pace: 'together', scoring: 'stroke', mechanics: true,
@@ -259,8 +278,9 @@
       const R = seeded(c.seed);
       if (c.kind === 'pack') {
         const P = MG.packById(c.pack);
-        const all = P.holes.map((_, i) => ({ pack: P.id, index: i }));
-        return c.holesN >= all.length ? all : all.slice(0, c.holesN);
+        // the long holes (index 9 and up) come after every third short hole
+        const order = MG.playOrder(P.holes.length).filter(i => c.set === 'short' ? i < 9 : c.set === 'long' ? i >= 9 : true);
+        return order.map(i => ({ pack: P.id, index: i }));
       }
       if (c.kind === 'endless') {
         const out = [];
@@ -271,13 +291,25 @@
       const packs = (c.packs && c.packs.length ? c.packs : this.packs().map(p => p.id)).map(MG.packById).filter(Boolean);
       const recent = new Set(c.room || c.seedTyped ? [] : LS.get('recent', []));
       const out = [];
+      // every third hole is a long one (index 9, 10, 11); the short ones keep getting harder through the round
+      const SHORT = [[0, 1], [2, 3], [4], [5, 6], [7], [8]];
       for (let i = 0; i < c.holesN; i++) {
-        const slot = i % 9;
-        let opts = packs.filter(p => p.holes[slot]).map(p => ({ pack: p.id, index: slot }));
+        const k = i % 9, long = c.set === 'long' || (c.set !== 'short' && k % 3 === 2);
+        const cand = c.set === 'short' ? [k] : c.set === 'long' ? [9 + (i % 3)] : long ? [9 + ((k / 3) | 0)] : SHORT[((k / 3) | 0) * 2 + (k % 3)];
+        let opts = [];
+        for (const slot of cand) for (const p of packs) if (p.holes[slot]) opts.push({ pack: p.id, index: slot });
+        if (!opts.length) opts = packs.filter(p => p.holes[k]).map(p => ({ pack: p.id, index: k }));
         const fresh = opts.filter(o => !recent.has(o.pack + ':' + o.index) && !out.some(q => q.pack === o.pack && q.index === o.index));
         if (fresh.length) opts = fresh;
         out.push(opts[Math.floor(R() * opts.length)]);
       }
+      return out;
+    }
+
+    // Best scores only count for the course as it is now: one from before the long holes were added is dropped.
+    bests() {
+      const b = LS.get('best', {}), out = {};
+      for (const P of this.packs()) { const par = P.holes.reduce((s, h) => s + h.par, 0); if (b[P.id] && b[P.id].par === par) out[P.id] = b[P.id]; }
       return out;
     }
 
@@ -307,7 +339,7 @@
 
     startSolo(c) {
       c.holes = c.holes || this._dealHoles(c);
-      const title = c.kind === 'pack' ? MG.packById(c.pack).name : c.kind === 'endless' ? 'Endless' : 'Random 9';
+      const title = c.kind === 'pack' ? MG.packById(c.pack).name : c.kind === 'endless' ? 'Endless' : c.set === 'long' ? 'Long 9' : 'Random ' + (c.holesN || 9);
       this.round = { c, title, idx: 0, scores: [], curses: [], mulligans: c.mulligans, stats: { longest: 0, putts: 0 }, solo: true };
       if (!this.settings.tipsSeen) return this.practice(true);
       this._saveSolo();
@@ -425,8 +457,8 @@
       if (r.solo) {
         LS.del('solo');
         if (r.c.kind === 'pack' && r.scores.length === MG.packById(r.c.pack).holes.length && r.c.mode === 'normal') {
-          const best = LS.get('best', {}), tot = r.scores.reduce((s, x) => s + x.strokes - x.bonus, 0);
-          if (!best[r.c.pack] || tot < best[r.c.pack].total) { best[r.c.pack] = { total: tot, at: Date.now() }; LS.set('best', best); r.newBest = true; }
+          const best = this.bests(), tot = r.scores.reduce((s, x) => s + x.strokes - x.bonus, 0);
+          if (!best[r.c.pack] || tot < best[r.c.pack].total) { best[r.c.pack] = { total: tot, par: r.scores.reduce((s, x) => s + x.par, 0), at: Date.now() }; LS.set('best', best); r.newBest = true; }
         }
       }
       this.scorecard();
@@ -832,6 +864,7 @@
       const c = this._config(Object.assign({ mode: 'normal' }, saved, base));
       if (base.kind) c.kind = base.kind;
       if (base.pack) c.pack = base.pack;
+      if (base.set) c.set = base.set;
       const packs = this.packs();
       this.ui.clear();
       const draw = () => {
@@ -844,6 +877,7 @@
             ${raw(segv('kind', [['pack', 'One course'], ['random', 'Random'], ['endless', 'Endless']], c.kind, ['Holes from']))}
             ${raw(c.kind === 'pack' ? segv('pack', packs.map(p => [p.id, p.short || p.name.split(' ')[0]]), c.pack, ['Course']) : '')}
             ${raw(c.kind === 'random' ? `<div class="set"><span>Courses to deal from<small>Random deals one hole per slot</small></span></div><div class="packticks">${packs.map(p => `<button data-p="${p.id}" class="${c.packs.includes(p.id) ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>` : '')}
+            ${raw(c.kind !== 'endless' ? segv('set', [['all', 'Mixed'], ['short', 'Short'], ['long', 'Long']], c.set || 'all', ['Hole length', 'Long holes are par 4 to 6']) : '')}
             ${raw(c.kind !== 'pack' ? segv('holesN', [[3, '3'], [6, '6'], [9, '9'], [18, '18']], c.holesN, ['Number of holes']) : '')}
             ${raw(c.kind === 'endless' ? segv('diff', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']], c.diff, ['Difficulty']) + segv('length', [['short', 'Short'], ['medium', 'Medium'], ['long', 'Long']], c.length, ['Hole length']) + segv('slopes', [['gentle', 'Gentle'], ['medium', 'Medium'], ['wild', 'Wild']], c.slopes, ['Slopes']) + segv('kinds', [['mini', 'Mini golf'], ['green', 'Greens'], ['both', 'Both']], c.kinds, ['Hole type']) + segv('mechanics', [[true, 'On'], [false, 'Off']], c.mechanics, ['Moving parts']) : '')}
             ${raw(c.kind !== 'pack' ? `<div class="set"><span>Seed<small>Same seed, same holes. Leave empty for new ones.</small></span><input class="field seed" inputmode="numeric" maxlength="9" placeholder="Any number" value="${c.seedTyped ? c.seed : ''}"></div>` : '')}
@@ -883,7 +917,7 @@
           this.audio.unlock(); this.audio.ui('press');
           c.mode = c.goofy.holes === 'off' ? 'normal' : 'goofy';
           if (!c.seedTyped) c.seed = (Math.random() * 1e9) | 0;
-          LS.set('custom', { kind: c.kind, packs: c.packs, known: packs.map(p => p.id), holesN: c.holesN, diff: c.diff, length: c.length, slopes: c.slopes, kinds: c.kinds, mechanics: c.mechanics, stimp: c.stimp, limit: c.limit, water: c.water, gimme: c.gimme, mulligans: c.mulligans, aimGuide: c.aimGuide, goofy: c.goofy, shotClock: c.shotClock, pace: c.pace });
+          LS.set('custom', { kind: c.kind, set: c.set, packs: c.packs, known: packs.map(p => p.id), holesN: c.holesN, diff: c.diff, length: c.length, slopes: c.slopes, kinds: c.kinds, mechanics: c.mechanics, stimp: c.stimp, limit: c.limit, water: c.water, gimme: c.gimme, mulligans: c.mulligans, aimGuide: c.aimGuide, goofy: c.goofy, shotClock: c.shotClock, pace: c.pace });
           if (forRoom) return forRoom(c);
           this.startSolo(c);
         };

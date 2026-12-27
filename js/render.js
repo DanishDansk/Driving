@@ -66,10 +66,15 @@
 
 
   /* ---------- renderer ---------- */
+  const IDENT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  // dimple centres spread evenly over the ball (a golden-angle spiral)
+  const DIMPLES = (() => { const o = [], n = 150; for (let i = 0; i < n; i++) { const z = 1 - 2 * (i + 0.5) / n, r = Math.sqrt(1 - z * z), a = i * 2.399963; o.push(r * Math.cos(a), r * Math.sin(a), z); } return o; })();
+
   class Renderer {
     constructor(canvas) {
       this.cv = canvas;
       this.ctx = canvas.getContext('2d', { alpha: false });
+      this.cap = 2;          // most screen pixels drawn per CSS pixel; the app lowers it when frames stay slow
       this.dpr = Math.min(window.devicePixelRatio || 1, 2);
       this.cam = { x: 0, y: 0, s: 1 };
       this.goal = { x: 0, y: 0, s: 1 };
@@ -80,7 +85,7 @@
       this.resize();
     }
     resize() {
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.dpr = Math.min(window.devicePixelRatio || 1, this.cap);
       const w = window.innerWidth, h = window.innerHeight;
       this.w = w; this.h = h;
       this.cv.width = Math.round(w * this.dpr); this.cv.height = Math.round(h * this.dpr);
@@ -178,7 +183,7 @@
       if (world) this._movers(world, t);
       // ghosts, then my ball on top
       if (S.ghosts) for (const g of S.ghosts) this._ghost(g);
-      if (S.balls) for (const b of S.balls) this._ball(b.x, b.y, b.z ?? 2.1335, b.alpha ?? 1, b.ring);
+      if (S.balls) for (const b of S.balls) this._ball(b.x, b.y, b.z ?? 2.1335, b.alpha ?? 1, b.ring, b.rot);
       // windmill sails and roofs sit above the ball, and so do steam, ghosts and drones
       if (world) { this._sails(world, t); this._steam(world, t); this._gusts(world, t); this._floaters(world, t); this._u5over(world, t); }
       this._weather(S.now || performance.now());
@@ -247,7 +252,7 @@
       ctx.restore();
     }
 
-    _ball(x, y, z, alpha, ring) {
+    _ball(x, y, z, alpha, ring, rot) {
       const ctx = this.ctx, R0 = 2.1335;
       const lift = Math.max(0, z - R0), sink = Math.max(0, R0 - z);
       ctx.save(); ctx.globalAlpha = alpha;
@@ -262,15 +267,31 @@
       const dk = Math.min(1, sink / 8);
       g.addColorStop(0, `rgb(${255 - dk * 150},${255 - dk * 150},${255 - dk * 150})`); g.addColorStop(0.55, `rgb(${240 - dk * 150},${242 - dk * 150},${236 - dk * 150})`); g.addColorStop(1, `rgb(${191 - dk * 120},${197 - dk * 120},${187 - dk * 120})`);
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R, 0, TAU); ctx.fill();
-      if (this.cam.s > 5) {
+      // dimples and the printed line sit on the ball and turn with it
+      const m = rot || IDENT;
+      if (this.cam.s > 2.2) {
         ctx.save(); ctx.beginPath(); ctx.arc(x, y, R * 0.98, 0, TAU); ctx.clip();
-        ctx.fillStyle = 'rgba(90,96,86,0.16)';
-        const st = R * 0.2;
-        for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) {
-          const px = x + (i + (j & 1) * 0.5) * st, py = y + j * st * 0.87;
-          const d = Math.hypot(px - x, py - y) / R; if (d > 0.97) continue;
-          ctx.beginPath(); ctx.arc(px, py, st * 0.3 * (1 - d * 0.4), 0, TAU); ctx.fill();
+        if (this.cam.s > 4.2) {
+          ctx.fillStyle = 'rgba(90,96,86,0.17)';
+          for (let i = 0; i < DIMPLES.length; i += 3) {
+            const a = DIMPLES[i], b = DIMPLES[i + 1], c = DIMPLES[i + 2];
+            const pz = m[6] * a + m[7] * b + m[8] * c; if (pz < 0.12) continue;
+            const px = m[0] * a + m[1] * b + m[2] * c, py = m[3] * a + m[4] * b + m[5] * c;
+            ctx.beginPath(); ctx.ellipse(x + px * R, y + py * R, R * 0.075, R * 0.075 * (0.35 + 0.65 * pz), Math.atan2(py, px) + Math.PI / 2, 0, TAU); ctx.fill();
+          }
         }
+        // a short printed line, the kind players aim with
+        ctx.strokeStyle = 'rgba(196,52,44,0.78)'; ctx.lineWidth = R * 0.13; ctx.lineCap = 'round';
+        let pen = false; ctx.beginPath();
+        for (let k = -5; k <= 5; k++) {
+          const u = k * 0.085, a = Math.cos(u) * 0.24, b = Math.sin(u), c = Math.cos(u) * 0.97;
+          const pz = m[6] * a + m[7] * b + m[8] * c;
+          if (pz < 0.05) { pen = false; continue; }
+          const px = x + (m[0] * a + m[1] * b + m[2] * c) * R, py = y + (m[3] * a + m[4] * b + m[5] * c) * R;
+          if (pen) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+          pen = true;
+        }
+        ctx.stroke();
         ctx.restore();
       }
       ctx.restore();

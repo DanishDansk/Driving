@@ -436,7 +436,7 @@ const MG = (() => { const R = typeof window !== 'undefined' ? window : typeof se
     // the ball can take off over crests and ramps: low gravity, or holes with jump ramps
     L.hops = def.hops ?? (pack && pack.hops) ?? (L.gravity < 1 || (def.terrain || []).some(f => f.f === 'kicker'));
     // path length from tee to cup along the lane, for the HUD and the checker
-    L.length = def.lane ? denseCurve(def.lane.pts, 4).total : Math.hypot(L.cup[0] - L.tee[0], L.cup[1] - L.tee[1]);
+    L.length = def.len ? def.len : def.lane ? denseCurve(def.lane.pts, 4).total : Math.hypot(L.cup[0] - L.tee[0], L.cup[1] - L.tee[1]);
     return L;
   }
 
@@ -528,6 +528,50 @@ const MG = (() => { const R = typeof window !== 'undefined' ? window : typeof se
     }
     return shapes.get(key);
   };
+  /* ---------- long holes: a route of straight legs with round corners ---------- */
+  // MG.route(x, y, 'U700 R500 U500', w): legs go Up (towards -y), Down, Left or Right, in cm. Things are then placed by
+  // how far along the route they are (s, in cm from the start) and how far to the right of the line of travel (off).
+  MG.route = function (x0, y0, legs, w, rad = 110) {
+    const DIR = { U: [0, -1], D: [0, 1], L: [-1, 0], R: [1, 0] };
+    const segs = []; let x = x0, y = y0, s = 0;
+    for (const tok of legs.trim().split(/\s+/)) {
+      const d = DIR[tok[0]], len = +tok.slice(1);
+      segs.push({ x, y, d, len, s0: s }); x += d[0] * len; y += d[1] * len; s += len;
+    }
+    const pts = [[x0, y0]];
+    segs.forEach((g, i) => {
+      const ex = g.x + g.d[0] * g.len, ey = g.y + g.d[1] * g.len, n = segs[i + 1];
+      if (g.len > 2.6 * rad + 300) pts.push([g.x + g.d[0] * g.len / 2, g.y + g.d[1] * g.len / 2]);
+      if (!n) { pts.push([ex, ey]); return; }
+      const ox = ex - g.d[0] * rad + n.d[0] * rad, oy = ey - g.d[1] * rad + n.d[1] * rad, k = rad * Math.SQRT1_2;
+      pts.push([ex - g.d[0] * rad * 2, ey - g.d[1] * rad * 2], [ex - g.d[0] * rad, ey - g.d[1] * rad],
+        [r2(ox + (g.d[0] - n.d[0]) * k), r2(oy + (g.d[1] - n.d[1]) * k)], [ex + n.d[0] * rad, ey + n.d[1] * rad], [ex + n.d[0] * rad * 2, ey + n.d[1] * rad * 2]);
+    });
+    const seg = q => segs.find(g => q <= g.s0 + g.len) || segs[segs.length - 1];
+    const R = { lane: { pts, w }, total: s, w, segs };
+    // a point: s along, off to the right of travel
+    R.at = (q, off = 0) => { const g = seg(q), u = q - g.s0; return [r2(g.x + g.d[0] * u - g.d[1] * off), r2(g.y + g.d[1] * u + g.d[0] * off)]; };
+    R.dir = q => seg(q).d;
+    // a box on one leg: from s, `along` cm long, `across` cm wide, centred `off` to the right; returns [x, y, w, h]
+    R.box = (q, along, across, off = 0) => {
+      const a = R.at(q, off - across / 2), b = R.at(q + along, off + across / 2), g = seg(q + along / 2), e = seg(q);
+      if (g !== e) throw new Error('route box crosses a corner at ' + q);
+      return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])];
+    };
+    // a band right across the lane (and `pad` beyond each side)
+    R.band = (q, along, pad = 12) => R.box(q, along, w + 2 * pad, 0);
+    R.tee = R.at(44); R.cup = R.at(s - 64);
+    return R;
+  };
+
+  // The order a course is played in: a long hole after every third short one.
+  MG.playOrder = n => {
+    const out = [];
+    for (let i = 0; i < Math.min(n, 9); i++) { out.push(i); if (i % 3 === 2 && 9 + ((i / 3) | 0) < n) out.push(9 + ((i / 3) | 0)); }
+    for (let i = 12; i < n; i++) out.push(i);
+    return out;
+  };
+
   MG.geo = { denseCurve, lanePoly, blobPts, roundRect, circlePts, bandPts, shapePoly, grow, heightFn, buildHeight, fbm, vn, segDist, simplify, widthAt };
 })();
 

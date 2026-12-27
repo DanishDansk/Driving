@@ -37,6 +37,7 @@ const PHYS = (() => {
     MU_SLIDE: 0.25,        // ball on grass, sliding friction during the skid
     RAIL_E: 0.72,          // rails
     RAIL_MU: 0.15,
+    E_DROP: 0.0002,        // a harder hit keeps less of its bounce: 10% less at 5 m/s (real balls and boards do this)
     POST_E: 0.75,          // round rubber posts
     ROCK_E: 0.55,          // rocks and logs are deader
     MOVER_E: 0.7,          // moving parts
@@ -217,6 +218,7 @@ function contact(ball, nx, ny, pen, cvx, cvy, e, mu) {
   const rvx = ball.vx - cvx, rvy = ball.vy - cvy;
   const vn = rvx * nx + rvy * ny;
   if (vn >= 0) return 0;
+  if (e <= 1) e *= 1 - PHYS.E_DROP * Math.min(-vn, 800);
   const J = -(1 + e) * vn;
   const tx = -ny, ty = nx;
   const vt = rvx * tx + rvy * ty;

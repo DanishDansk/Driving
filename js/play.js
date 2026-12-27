@@ -116,6 +116,7 @@
         }
         if (Math.abs(t - w.t) > 1) w.t = t;
       }
+      this._spin(dt);
       if (this.phase === 'aim' && this.shotClock) this._shotClock(dt);
       if (this.lagPending && performance.now() >= this.lagPending.at) { const p = this.lagPending; this.lagPending = null; this._launch(p.angle, p.power); }
       if (this.phase === 'aim') this._updateAimLag(now);
@@ -171,6 +172,21 @@
       }
     }
 
+    // The ball's printed mark and dimples turn with its real spin (w is the rim speed, so angle = w * dt / radius).
+    _spin(dt) {
+      const b = this.ball, m = this.rot || (this.rot = [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+      const sp = Math.hypot(b.wx, b.wy);
+      if (sp < 0.5 || !(dt > 0)) return;
+      const a = Math.min(sp * dt / 2.1335, 1.2), ax = -b.wy / sp, ay = b.wx / sp;   // axis lies flat, square to the roll
+      const c = Math.cos(a), s = Math.sin(a), t = 1 - c;
+      const r = [t * ax * ax + c, t * ax * ay, s * ay, t * ax * ay, t * ay * ay + c, -s * ax, -s * ay, s * ax, c];
+      this.rot = [
+        r[0] * m[0] + r[1] * m[3] + r[2] * m[6], r[0] * m[1] + r[1] * m[4] + r[2] * m[7], r[0] * m[2] + r[1] * m[5] + r[2] * m[8],
+        r[3] * m[0] + r[4] * m[3] + r[5] * m[6], r[3] * m[1] + r[4] * m[4] + r[5] * m[7], r[3] * m[2] + r[4] * m[5] + r[5] * m[8],
+        r[6] * m[0] + r[7] * m[3] + r[8] * m[6], r[6] * m[1] + r[7] * m[4] + r[8] * m[7], r[6] * m[2] + r[7] * m[5] + r[8] * m[8],
+      ];
+    }
+
     _scene(now) {
       const w = this.world, A = this._aimState();
       const S = {
@@ -185,7 +201,7 @@
       };
       if (this.trail && this.trail.length > 1) S.trails.push({ pts: this.trail, color: '#ffffff', alpha: 0.35 });
       if (this.echo) S.balls.push({ x: this.echo.x, y: this.echo.y, z: this.echo.z, alpha: 0.6 });
-      if (this.phase !== 'holed' || this.ball.z > -8) S.balls.push({ x: this.ball.x, y: this.ball.y, z: this.ball.z, ring: '#ffffff' });
+      if (this.phase !== 'holed' || this.ball.z > -8) S.balls.push({ x: this.ball.x, y: this.ball.y, z: this.ball.z, ring: '#ffffff', rot: this.rot });
       if (A) S.aim = A;
       if (this.phase === 'aim' && this.cfg.curse === 'echo' && this.putts.length) {
         const p = this.putts[this.putts.length - 1];
