@@ -94,6 +94,9 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .mact { display: flex; flex-direction: column; gap: 8px; }
 .mact .two { display: flex; gap: 8px; }
 .mact .two .rowbtn { flex: 1; }
+.mact .three .rowbtn { min-width: 0; padding-left: 10px; padding-right: 8px; gap: 8px; }
+.mact .three .rowbtn small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+@media (max-width: 430px) { .mact .three .rowbtn { flex-direction: column; align-items: flex-start; gap: 4px; } }
 .modehint { font-size: 13.5px; color: var(--mute); text-align: center; min-height: 17px; }
 
 /* ---------- play ---------- */
